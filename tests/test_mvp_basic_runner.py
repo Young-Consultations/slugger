@@ -135,7 +135,7 @@ def test_build_tool_verification_uses_metadata_without_importing_packages(
             {
                 "command": command,
                 "returncode": 0,
-                "stdout": '{"pip": "25.0.1", "setuptools": "80.9.0", "wheel": "0.45.1"}\n',
+                "stdout": '{"pip": "26.3.1", "setuptools": "84.2.1", "wheel": "0.48.0"}\n',
                 "stderr": "",
             },
         )
@@ -147,9 +147,9 @@ def test_build_tool_verification_uses_metadata_without_importing_packages(
         workspace.path,
         {
             "expected_versions": {
-                "pip": "25.0.1",
-                "setuptools": "80.9.0",
-                "wheel": "0.45.1",
+                "pip": "26.3.1",
+                "setuptools": "84.2.1",
+                "wheel": "0.48.0",
             }
         },
     )
@@ -158,8 +158,8 @@ def test_build_tool_verification_uses_metadata_without_importing_packages(
     assert "importlib.metadata" in script
     assert "import pip" not in script
     assert "import setuptools" not in script
-    assert provision.details["expected_versions"]["setuptools"] == "80.9.0"
-    assert provision.details["installed_versions"]["setuptools"] == "80.9.0"
+    assert provision.details["expected_versions"]["setuptools"] == "84.2.1"
+    assert provision.details["installed_versions"]["setuptools"] == "84.2.1"
 
 
 def test_failed_build_tool_provisioning_reports_structured_diagnostics(
@@ -177,9 +177,9 @@ def test_failed_build_tool_provisioning_reports_structured_diagnostics(
     )
     assert not provision.passed
     assert provision.details["expected_versions"] == {
-        "pip": "25.0.1",
-        "setuptools": "80.9.0",
-        "wheel": "0.45.1",
+        "pip": "26.3.1",
+        "setuptools": "84.2.1",
+        "wheel": "0.48.0",
     }
     assert provision.details["failed_provisioning_command"]
     assert isinstance(provision.details["returncode"], int)
@@ -441,10 +441,10 @@ def test_verifier_versions_stay_aligned_across_constraints_runner_and_dockerfile
     dockerfile = Path("docker/mvp-verifier.Dockerfile").read_text(encoding="utf-8")
     runner_source = Path("mvp/basic_runner.py").read_text(encoding="utf-8")
     for requirement in [
-        "pip==25.0.1",
-        "setuptools==80.9.0",
-        "wheel==0.45.1",
-        "pytest==8.3.5",
+        "pip==26.3.1",
+        "setuptools==84.2.1",
+        "wheel==0.48.0",
+        "pytest==9.0.3",
     ]:
         name = requirement.split("==", 1)[0]
         assert requirement in constraints
