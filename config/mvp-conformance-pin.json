@@ -4,7 +4,7 @@
   "compatibility_sha": "e27b8a541afbd27b4be5606a19ffa43637ad312a",
   "fixture_set": "TC-MVP-CI-001",
   "fixture_version": "2.3.0",
-  "adapter_revision": "sha256:7b1bb6f044dca36d953b28379a89532d6d5d4055d9799e3a6712318dca0145f8",
+  "adapter_revision": "sha256:23b5381e3c762c529981490868b28ec1cdeb554c0c547896f4f02af17e1ed591",
   "compatibility_files": {
     "contracts/task-contract.schema.json": "d95673363eb7f825eb64b73ddb0468c787078ce4",
     "contracts/execution-input.schema.json": "b2b16cfda619c82d73a5e78ae34566feb6b83224",
@@ -15,7 +15,7 @@
   },
   "target_files": {
     ".github/workflows/codex-execute.yml": "f3f215ef00d268299e140e93b6a99fd69c9d9545",
-    ".github/workflows/publication-canary.yml": "16bcd1d71c7f1e1dae6c15aeb8caee7a66143c41",
+    ".github/workflows/publication-canary.yml": "7e2ec32a4e4578613536670e624449eceb43e531",
     "config/slugger-nested-wheelhouse.lock": "b80125c7ad9e6eeec0864feb71bc9796ee2c3f6a",
     "config/slugger-runtime-cp311-x64.lock": "c80a5674c8f26da2a0399316d17bf2f50f0adf96",
     "mvp/basic_runner.py": "8b319cb2eda8afec5d0e5caa5a9274dd8ccdd950",
@@ -23,13 +23,15 @@
     "scripts/codex_auth_handoff.py": "c66ecf1c01a8cd04178ebe0b865069fc64d2d30c",
     "scripts/codex_target_adapter.py": "24e94b3bd9035ad0ee3708867fef472537f99b43",
     "scripts/publication_canary.py": "37b47d98fe82f3c57b7e67a3ea10570d8cca5be6",
-    "scripts/publication_canary_transport.py": "c9bc8ed32c0f2e5786e12c12fa99d26dbd2d186d",
+    "scripts/publication_canary_transport.py": "9c2a758d18a635d2cc2eeb438e32dfdd178629d9",
     "scripts/publication_readiness.py": "da1694cd87be514986f96862c1db07c36217d462",
     "scripts/run_tc_mvp_ci_001.py": "b02f5667b8778d5395dee9f75171fdb1c6378d47",
     "scripts/task_content_baseline.py": "f854b5769b4921aca4dfc8055e03af7dad2ee8e2",
     "scripts/task_content_checkout.py": "ec4edd073a13a61f8ad9a830b82dbfa404ff4386",
     "scripts/test_codex_execute_contract.py": "65a891f9baf51dc76f94d952c68b6991696be28a",
-    "scripts/validate_repository.py": "d69af853f31754cc036b864e883c6cbd3a4ecdb9",
+    "scripts/test_publication_canary_transport.py": "22163c03fe56eb3e95b523d135d5a581e1be9061",
+    "scripts/test_validate_repository.py": "1739909d446bf4c29128f239184393c728610a5d",
+    "scripts/validate_repository.py": "f75ae2738cd2a78c1dec28aa4c3fa9f3a75e2562",
     "scripts/verify_slugger_wheelhouse.py": "307c76b1f81c4a5ee4379db5ff306c9c527a59f2"
   }
 }

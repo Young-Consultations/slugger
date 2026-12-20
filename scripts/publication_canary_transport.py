@@ -15,7 +15,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHand
 
 from publication_canary import Blocked, Plan, TARGET, ENVIRONMENT, RECEIVER
 
-ADAPTER_TAG = "codex-adapter-v5.0.0"
+ADAPTER_TAG = "codex-adapter-v5.1.0"
 CONTROL = "Young-Consultations/.github"
 T = "/repos/" + TARGET
 C = "/repos/" + CONTROL
