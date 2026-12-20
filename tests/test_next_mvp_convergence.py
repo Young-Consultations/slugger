@@ -15,8 +15,12 @@ def workflow():
     return value
 
 
-def test_only_ci_and_target_workflows_remain():
-    assert {p.name for p in WORKFLOWS.glob("*.yml")} == {"ci.yml", "codex-execute.yml"}
+def test_only_ci_executor_and_publication_canary_remain():
+    assert {p.name for p in WORKFLOWS.glob("*.yml")} == {
+        "ci.yml",
+        "codex-execute.yml",
+        "publication-canary.yml",
+    }
 
 
 def test_exact_inputs():
@@ -26,21 +30,33 @@ def test_exact_inputs():
     assert all(v["required"] and v["type"] == "string" for v in inputs.values())
 
 
-def test_single_pinned_adapter_and_no_activation_gate():
+def test_single_pinned_receiver_and_no_dispatch_activation_override():
     text = TARGET.read_text()
-    assert "codex-result-receiver.yml@ai-sdlc-v2.3.1" in text
-    assert "enabled" not in text
+    assert workflow()["jobs"]["report"]["uses"] == (
+        "Young-Consultations/.github/.github/workflows/codex-result-receiver.yml@ai-sdlc-v5.0.0"
+    )
+    trigger = workflow().get("on", workflow().get(True))
+    assert set(trigger) == {"workflow_dispatch"}
+    assert set(trigger["workflow_dispatch"]["inputs"]) == {
+        "execution_input_json",
+        "concurrency_group",
+    }
     assert "workflow_dispatch" in text
     assert "workflow_call" not in text
     assert text.count("codex-result-receiver.yml@") == 1
     assert "persist-credentials: false" in text
 
 
-def test_result_delivery_has_only_its_narrow_token():
+def test_result_delivery_has_only_its_result_writer_secret():
     jobs = workflow()["jobs"]
     assert "CODEX_RESULT_TOKEN" not in str(jobs["execute"])
-    report = str(jobs["report"])
-    assert "CODEX_RESULT_TOKEN" in report
+    report_job = jobs["report"]
+    assert report_job["secrets"] == {
+        "RESULT_WRITER_PRIVATE_KEY": "${{ secrets.AI_SDLC_RESULT_WRITER_PRIVATE_KEY }}",
+    }
+    assert report_job["permissions"] == {"contents": "read"}
+    report = str(report_job)
+    assert "CODEX_RESULT_TOKEN" not in report
     assert "OPENAI_API_KEY" not in report
     assert "TARGET_PUBLICATION_TOKEN" not in report
 

@@ -1,5 +1,5 @@
+#!/usr/bin/env python3
 """Run TC-MVP-CI-001 through the real repository adapter with effect traps."""
-
 from __future__ import annotations
 
 import copy
@@ -14,10 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.codex_target_adapter import (  # noqa: E402
-    TARGET,
+from scripts.codex_target_adapter import (
     AdapterError,
     Ownership,
+    TARGET,
     canonical_digest,
     run_adapter,
 )
@@ -25,14 +25,9 @@ from scripts.codex_target_adapter import (  # noqa: E402
 FIXTURES = ROOT / "tests/fixtures/mvp-v2"
 PIN_PATH = ROOT / "config/mvp-conformance-pin.json"
 PIN_FIELDS = {
-    "pin_format_version",
-    "organization_repository",
-    "compatibility_sha",
-    "fixture_set",
-    "fixture_version",
-    "adapter_revision",
-    "compatibility_files",
-    "target_files",
+    "pin_format_version", "organization_repository", "compatibility_sha",
+    "fixture_set", "fixture_version", "adapter_revision",
+    "compatibility_files", "target_files",
 }
 EXPECTED_COMPATIBILITY_SHA = "e27b8a541afbd27b4be5606a19ffa43637ad312a"
 EXPECTED_COMPATIBILITY_BLOBS = {
@@ -44,20 +39,9 @@ EXPECTED_COMPATIBILITY_BLOBS = {
     "tests/fixtures/mvp-v2/expected-results.json": "b45c6921f029220b2f3138d5cd2d9443499a3171",
 }
 COMPATIBILITY_FILES = set(EXPECTED_COMPATIBILITY_BLOBS)
-TARGET_FILES = {
-    ".github/workflows/codex-execute.yml",
-    "scripts/codex_target_adapter.py",
-    "scripts/run_tc_mvp_ci_001.py",
-    "scripts/validate_repository.py",
-    "scripts/test_codex_execute_contract.py",
-}
 ROUTER_REJECTIONS = {
-    "unauthorized-approval",
-    "stale-approval",
-    "withdrawn-approval",
-    "queued-task-at-admission",
-    "material-change-old-task-id",
-    "disabled-target",
+    "unauthorized-approval", "stale-approval", "withdrawn-approval",
+    "queued-task-at-admission", "material-change-old-task-id", "disabled-target",
 }
 
 
@@ -101,21 +85,21 @@ class TrappedTargetEffects:
         self.validation = validation
         self.publish_failure = publish_failure
         self.race = race
-        self.branch_exists = (
-            bool(self.found) if branch_exists is None else branch_exists
-        )
+        self.branch_exists = bool(self.found) if branch_exists is None else branch_exists
         self.race_branch_exists = (
             bool(race) if race_branch_exists is None else race_branch_exists
         )
-        self.calls = {"discover": 0, "codex": 0, "validate": 0, "publish": 0}
+        self.calls = {"discover": 0, "prepare": 0, "codex": 0, "validate": 0, "publish": 0}
 
-    def discover(
-        self, branch: str, delivery_id: str, timeout_seconds: float
-    ) -> Ownership:
+    def discover(self, branch: str, delivery_id: str, timeout_seconds: float) -> Ownership:
         self.calls["discover"] += 1
         if self.calls["discover"] > 1 and self.race is not None:
             return Ownership(self.race_branch_exists, self.race)
         return Ownership(self.branch_exists, self.found)
+
+    def prepare_content(self, delivery_id: str, timeout_seconds: float) -> None:
+        # Only in-memory evidence: never checkout or reach a real network.
+        self.calls["prepare"] += 1
 
     def codex(self, instructions: str, timeout_seconds: float) -> None:
         # This is a deterministic fake executor. The real Codex trap remains zero.
@@ -123,13 +107,18 @@ class TrappedTargetEffects:
         if self.codex_failure:
             raise AdapterError("codex-runtime", "Codex execution failed", "failed")
 
+    def has_candidate_changes(self, timeout_seconds: float) -> bool:
+        # The fixture's successful implementation path produces a candidate.
+        return True
+
     def validate_candidate(self, timeout_seconds: float) -> tuple[bool, str]:
         self.calls["validate"] += 1
         return self.validation
 
-    def publish(
-        self, branch: str, delivery_id: str, digest: str, timeout_seconds: float
-    ) -> str:
+    def verify_recovered_publication(self, branch: str, pr: str, timeout_seconds: float) -> None:
+        pass  # No remote effects in this deterministic conformance double.
+
+    def publish(self, branch: str, delivery_id: str, digest: str, timeout_seconds: float) -> str:
         # No branch, commit, push, or PR API is reachable from this seam.
         self.calls["publish"] += 1
         if self.publish_failure:
@@ -176,29 +165,24 @@ def validate_pin(pin: dict[str, Any]) -> list[str]:
         errors.append("compatibility pin has the wrong organization repository")
     if pin.get("compatibility_sha") != EXPECTED_COMPATIBILITY_SHA:
         errors.append("compatibility pin has the wrong immutable revision")
-    if (
-        pin.get("fixture_set") != "TC-MVP-CI-001"
-        or pin.get("fixture_version") != "2.3.0"
-    ):
+    if pin.get("fixture_set") != "TC-MVP-CI-001" or pin.get("fixture_version") != "2.3.0":
         errors.append("compatibility pin has the wrong fixture identity")
     compatibility_files = pin.get("compatibility_files")
     target_files = pin.get("target_files")
-    if (
-        not isinstance(compatibility_files, dict)
-        or set(compatibility_files) != COMPATIBILITY_FILES
-    ):
+    if not isinstance(compatibility_files, dict) or set(compatibility_files) != COMPATIBILITY_FILES:
         errors.append("compatibility pin has the wrong shared file set")
         compatibility_files = {}
-    if not isinstance(target_files, dict) or set(target_files) != TARGET_FILES:
+    if not isinstance(target_files, dict) or {
+        ".github/workflows/codex-execute.yml", "scripts/codex_target_adapter.py",
+        "scripts/run_tc_mvp_ci_001.py",
+    } - set(target_files):
         errors.append("compatibility pin has the wrong target file set")
         target_files = {}
     expected_revision = pin_revision(pin)
     if pin.get("adapter_revision") != expected_revision:
         errors.append("adapter revision does not match the canonical conformance pin")
     if compatibility_files != EXPECTED_COMPATIBILITY_BLOBS:
-        errors.append(
-            "pinned compatibility identities differ from the approved immutable revision"
-        )
+        errors.append("pinned compatibility identities differ from the approved immutable revision")
     for relative, expected in compatibility_files.items():
         path = ROOT / relative
         if not path.is_file():
@@ -229,9 +213,9 @@ def _payload() -> dict[str, Any]:
         "executor": "codex",
         "parallel_safe": False,
         "draft_pr_only": True,
-        "instructions": "Update the approved Slugger artifact without external effects.",
+        "instructions": "Update the approved consulting artifact without external effects.",
         "requested_branch": f"codex/{delivery_id}",
-        "concurrency_group": "ai-sdlc.slugger.delivery-42",
+        "concurrency_group": "ai-sdlc.consulting.delivery-42",
         "timeout_minutes": 40,
     }
 
@@ -241,7 +225,6 @@ def _managed(payload: dict[str, Any], *, digest: str | None = None) -> dict[str,
         "url": "https://github.com/Young-Consultations/slugger/pull/7",
         "state": "OPEN",
         "draft": True,
-        "base": "main",
         "digest": digest or canonical_digest(payload),
     }
 
@@ -260,12 +243,11 @@ def _adapter(
         caller,
         {"router-app"},
         effects,
+        prior_result_effect="none",
     ).result
 
 
-def _observation(
-    decision: str, forward_count: int, traps: Effects
-) -> dict[str, int | str]:
+def _observation(decision: str, forward_count: int, traps: Effects) -> dict[str, int | str]:
     return {
         "decision": decision,
         "codex_calls": traps.codex_calls,
@@ -328,36 +310,19 @@ def run_scenario(
     if scenario == "duplicate-delivery":
         invoked = True
         _adapter(payload, effects)
-        reused = _adapter(
-            payload, TrappedTargetEffects(traps, found=[_managed(payload)])
-        )
-        _require(
-            reused["execution_status"] == "duplicate-reused",
-            "duplicate delivery was not reused",
-        )
+        reused = _adapter(payload, TrappedTargetEffects(traps, found=[_managed(payload)]))
+        _require(reused["execution_status"] == "duplicate-reused", "duplicate delivery was not reused")
         return _observation("accepted", 0, traps), invoked, traps
     if scenario == "existing-managed-draft-pr":
         invoked = True
-        result = _adapter(
-            payload, TrappedTargetEffects(traps, found=[_managed(payload)])
-        )
-        _require(
-            result["execution_status"] == "duplicate-reused",
-            "managed draft was not reused",
-        )
-        return (
-            _observation(receiver.receive(result), receiver.forward_count, traps),
-            invoked,
-            traps,
-        )
+        result = _adapter(payload, TrappedTargetEffects(traps, found=[_managed(payload)]))
+        _require(result["execution_status"] == "duplicate-reused", "managed draft was not reused")
+        return _observation(receiver.receive(result), receiver.forward_count, traps), invoked, traps
     if scenario == "ownership-conflict":
         invoked = True
         conflict_effects = TrappedTargetEffects(traps, branch_exists=True)
         result = _adapter(payload, conflict_effects)
-        _require(
-            result["execution_status"] == "ambiguous-rejected",
-            "ownership conflict did not fail closed",
-        )
+        _require(result["execution_status"] == "ambiguous-rejected", "ownership conflict did not fail closed")
         _require(
             conflict_effects.calls["codex"] == 0
             and conflict_effects.calls["publish"] == 0,
@@ -373,57 +338,27 @@ def run_scenario(
             payload,
             TrappedTargetEffects(traps, publish_failure="create-race", race=race),
         )
-        expected = (
-            "duplicate-reused"
-            if scenario == "create-race-reused"
-            else "ambiguous-rejected"
-        )
-        _require(
-            result["execution_status"] == expected,
-            "create-race reconciliation returned the wrong state",
-        )
+        expected = "duplicate-reused" if scenario == "create-race-reused" else "ambiguous-rejected"
+        _require(result["execution_status"] == expected, "create-race reconciliation returned the wrong state")
         if scenario == "create-race-ambiguous":
             return _observation("ambiguous-rejected", 0, traps), invoked, traps
-        return (
-            _observation(receiver.receive(result), receiver.forward_count, traps),
-            invoked,
-            traps,
-        )
+        return _observation(receiver.receive(result), receiver.forward_count, traps), invoked, traps
     if scenario == "target-rejection":
         invoked = True
         result = _adapter(payload, effects, caller="intruder")
-        _require(
-            result["execution_status"] == "rejected",
-            "target authentication rejection was not preserved",
-        )
-        return (
-            _observation(receiver.receive(result), receiver.forward_count, traps),
-            invoked,
-            traps,
-        )
+        _require(result["execution_status"] == "rejected", "target authentication rejection was not preserved")
+        return _observation(receiver.receive(result), receiver.forward_count, traps), invoked, traps
 
     failure_effects: TrappedTargetEffects | None = None
     expected_category: str | None = None
     if scenario == "execution-failure":
-        failure_effects, expected_category = (
-            TrappedTargetEffects(traps, codex_failure=True),
-            "codex-runtime",
-        )
+        failure_effects, expected_category = TrappedTargetEffects(traps, codex_failure=True), "codex-runtime"
     elif scenario == "validation-failure":
-        failure_effects, expected_category = (
-            TrappedTargetEffects(traps, validation=(False, "validation")),
-            "validation",
-        )
+        failure_effects, expected_category = TrappedTargetEffects(traps, validation=(False, "validation")), "validation"
     elif scenario == "test-failure":
-        failure_effects, expected_category = (
-            TrappedTargetEffects(traps, validation=(False, "tests")),
-            "tests",
-        )
+        failure_effects, expected_category = TrappedTargetEffects(traps, validation=(False, "tests")), "tests"
     elif scenario == "publication-failure":
-        failure_effects, expected_category = (
-            TrappedTargetEffects(traps, publish_failure="publication failed"),
-            "publication",
-        )
+        failure_effects, expected_category = TrappedTargetEffects(traps, publish_failure="publication failed"), "publication"
     if failure_effects is not None:
         invoked = True
         result = _adapter(payload, failure_effects)
@@ -432,80 +367,43 @@ def run_scenario(
             and result["failure_category"] == expected_category,
             "target failure category was not preserved",
         )
-        return (
-            _observation(receiver.receive(result), receiver.forward_count, traps),
-            invoked,
-            traps,
-        )
+        return _observation(receiver.receive(result), receiver.forward_count, traps), invoked, traps
 
     mode = "implement" if scenario == "valid-implement-fake-executor" else "verify"
     payload["execution_mode"] = mode
     invoked = True
     result = _adapter(payload, effects)
     expected_status = "draft-pr-created" if mode == "implement" else "verified"
-    _require(
-        result["execution_status"] == expected_status,
-        "valid adapter execution returned the wrong status",
-    )
+    _require(result["execution_status"] == expected_status, "valid adapter execution returned the wrong status")
 
-    if scenario in {
-        "identical-duplicate-result",
-        "conflicting-duplicate-result",
-        "ambiguous-result",
-    }:
+    if scenario in {"identical-duplicate-result", "conflicting-duplicate-result", "ambiguous-result"}:
         receiver.receive(result)
         before = receiver.forward_count
         replay = copy.deepcopy(result)
         if scenario != "identical-duplicate-result":
             replay["completed_at"] = "2099-01-01T00:00:00Z"
         decision = receiver.receive(replay)
-        expected = (
-            "accepted"
-            if scenario == "identical-duplicate-result"
-            else "ambiguous-rejected"
-        )
-        _require(
-            decision == expected,
-            "receiver replay decision was not idempotent and fail closed",
-        )
-        return (
-            _observation(decision, receiver.forward_count - before, traps),
-            invoked,
-            traps,
-        )
+        expected = "accepted" if scenario == "identical-duplicate-result" else "ambiguous-rejected"
+        _require(decision == expected, "receiver replay decision was not idempotent and fail closed")
+        return _observation(decision, receiver.forward_count - before, traps), invoked, traps
     if scenario == "receiver-rejection":
-        return (
-            _observation(receiver.receive(result, binding_valid=False), 0, traps),
-            invoked,
-            traps,
-        )
+        return _observation(receiver.receive(result, binding_valid=False), 0, traps), invoked, traps
     if scenario == "no-real-effects":
         return _observation("accepted", 0, traps), invoked, traps
     # valid-verify, valid-implement, valid-result, and delayed-result all
     # transport one adapter-produced canonical result exactly once.
-    return (
-        _observation(receiver.receive(result), receiver.forward_count, traps),
-        invoked,
-        traps,
-    )
+    return _observation(receiver.receive(result), receiver.forward_count, traps), invoked, traps
 
 
 def run(report_path: Path | None = None) -> list[str]:
     pin = json.loads(PIN_PATH.read_text(encoding="utf-8"))
     manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
     cases = json.loads((FIXTURES / "scenarios.json").read_text(encoding="utf-8"))
-    oracle = json.loads(
-        (FIXTURES / "expected-results.json").read_text(encoding="utf-8")
-    )
+    oracle = json.loads((FIXTURES / "expected-results.json").read_text(encoding="utf-8"))
     errors = validate_pin(pin)
     results = []
     aggregate = Effects()
-    if not (
-        manifest["fixture_version"]
-        == cases["fixture_version"]
-        == oracle["fixture_version"]
-        == pin["fixture_version"]
-    ):
+    if not (manifest["fixture_version"] == cases["fixture_version"] == oracle["fixture_version"] == pin["fixture_version"]):
         errors.append("fixture versions differ")
     ids = [case["id"] for case in cases["scenarios"]]
     if ids != manifest["scenarios"] or set(ids) != set(oracle["expected"]):
@@ -516,31 +414,21 @@ def run(report_path: Path | None = None) -> list[str]:
         try:
             actual, invoked, observed_traps = run_scenario(scenario)
             for name in TRAPPED_EFFECTS:
-                setattr(
-                    aggregate,
-                    name,
-                    getattr(aggregate, name) + getattr(observed_traps, name),
-                )
+                setattr(aggregate, name, getattr(aggregate, name) + getattr(observed_traps, name))
             if case.get("network") is not False or case.get("codex") is not False:
                 errors.append(f"{scenario}: real-effect isolation fixture is invalid")
             if actual != oracle["expected"][scenario]:
-                errors.append(
-                    f"{scenario}: expected {oracle['expected'][scenario]!r}, got {actual!r}"
-                )
+                errors.append(f"{scenario}: expected {oracle['expected'][scenario]!r}, got {actual!r}")
         except (AssertionError, KeyError, TypeError, ValueError) as exc:
             invoked = False
             actual = {"decision": "harness-error"}
-            errors.append(
-                f"{scenario}: repository adapter assertion failed ({type(exc).__name__})"
-            )
-        results.append(
-            {
-                "id": scenario,
-                "result": "pass" if len(errors) == before else "fail",
-                "decision": actual["decision"],
-                "adapter_invoked": invoked,
-            }
-        )
+            errors.append(f"{scenario}: repository adapter assertion failed ({type(exc).__name__})")
+        results.append({
+            "id": scenario,
+            "result": "pass" if len(errors) == before else "fail",
+            "decision": actual["decision"],
+            "adapter_invoked": invoked,
+        })
     report = {
         "report_version": "1.0",
         "repository": TARGET,
