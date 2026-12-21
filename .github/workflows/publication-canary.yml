@@ -1,31 +1,169 @@
-name: No-model publication canary
+name: Slugger no-model canary and protected readiness
 
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        type: choice
+        options: [canary, package, verify]
+        required: true
+      expected_helper_sha:
+        type: string
+        required: true
       canary_id:
-        description: Owner-approved unique canary identity (never reuse after cleanup).
-        required: true
+        description: Unique owner-approved no-model canary identity; canary mode only.
         type: string
+        required: false
       base_sha:
-        description: Exact approved main commit.
-        required: true
+        description: Exact approved main SHA; canary mode only.
         type: string
+        required: false
+      canary_run_id:
+        type: string
+        required: false
+      continuity_json:
+        description: Owner-attested before/after metadata, never secret contents
+        type: string
+        required: false
+      environment_key_id:
+        type: string
+        required: false
+      environment_public_key:
+        description: GitHub environment public key; empty for verify
+        type: string
+        required: false
       confirmation:
-        description: Enter publish-one-draft only after separate approval.
-        required: true
         type: string
+        required: true
 
-permissions:
-  contents: read
-
+permissions: {}
 concurrency:
-  group: publication-canary-consulting
+  group: slugger-publication-readiness-maintenance
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    if: ${{ inputs.mode == 'package' || inputs.mode == 'verify' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    env:
+      MODE: ${{ inputs.mode }}
+      EXPECTED_HELPER_SHA: ${{ inputs.expected_helper_sha }}
+      CANARY_RUN_ID: ${{ inputs.canary_run_id }}
+      CONTINUITY_JSON: ${{ inputs.continuity_json }}
+      ENV_KEY_ID: ${{ inputs.environment_key_id }}
+      ENV_PUBLIC_KEY: ${{ inputs.environment_public_key }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+    steps:
+      - name: Reject incorrect dispatch identity before checkout
+        env:
+          EXPECTED_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "Young-Consultations/slugger" ]]
+          [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]
+          [[ "$GITHUB_REF" == "refs/heads/review/v51-readiness-handoff" ]]
+          [[ "$GITHUB_ACTOR" == "mightyjoe909" && "$TRIGGERING_ACTOR" == "mightyjoe909" ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == "1" && "$GITHUB_SHA" == "$EXPECTED_HELPER_SHA" ]]
+          [[ "$EXPECTED_WORKFLOW_SHA" == "$EXPECTED_HELPER_SHA" ]]
+          [[ "$MODE" == "package" || "$MODE" == "verify" ]]
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate credential-free inputs
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_HELPER_SHA" ]]
+          python3 scripts/package_publication_readiness.py --preflight
+  handoff:
+    if: ${{ inputs.mode == 'package' || inputs.mode == 'verify' }}
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: slugger-codex-production
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    env:
+      MODE: ${{ inputs.mode }}
+      EXPECTED_HELPER_SHA: ${{ inputs.expected_helper_sha }}
+      CANARY_RUN_ID: ${{ inputs.canary_run_id }}
+      CONTINUITY_JSON: ${{ inputs.continuity_json }}
+      ENV_KEY_ID: ${{ inputs.environment_key_id }}
+      ENV_PUBLIC_KEY: ${{ inputs.environment_public_key }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      IMMUTABLE_ROOT: ${{ github.workspace }}/immutable
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 24ddbbded873b23b32fdd3066b888f54f0eff1e0
+          path: immutable
+          persist-credentials: false
+      - name: Check exact helper and immutable validator identities
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_HELPER_SHA" ]]
+          [[ "$(git -C immutable rev-parse HEAD)" == "24ddbbded873b23b32fdd3066b888f54f0eff1e0" ]]
+          python3 -c 'import ctypes; ctypes.CDLL("libsodium.so.23")'
+      - name: Package encrypted evidence only
+        if: inputs.mode == 'package'
+        env:
+          AUTHORIZED_CONTROL_PLANE_SHA: ${{ vars.CODEX_AUTHORIZED_CONTROL_PLANE_SHA }}
+          PUBLICATION_POLICY_REVISION: ${{ vars.PUBLICATION_POLICY_REVISION }}
+          PUBLICATION_CANARY_AUTHORIZATION: ${{ vars.PUBLICATION_CANARY_AUTHORIZATION }}
+          MAINTENANCE_AUTHORIZATION: ${{ vars.PUBLICATION_READINESS_MAINTENANCE_AUTHORIZATION }}
+          READ_TOKEN: ${{ github.token }}
+          TARGET_PUBLICATION_TOKEN: ${{ secrets.TARGET_PUBLICATION_TOKEN }}
+        id: package
+        run: exec python3 scripts/package_publication_readiness.py
+      - name: Verify installed readiness without model execution
+        if: inputs.mode == 'verify'
+        env:
+          AUTHORIZED_CONTROL_PLANE_SHA: ${{ vars.CODEX_AUTHORIZED_CONTROL_PLANE_SHA }}
+          PUBLICATION_POLICY_REVISION: ${{ vars.PUBLICATION_POLICY_REVISION }}
+          PUBLICATION_CANARY_AUTHORIZATION: ${{ vars.PUBLICATION_CANARY_AUTHORIZATION }}
+          MAINTENANCE_AUTHORIZATION: ${{ vars.PUBLICATION_READINESS_MAINTENANCE_AUTHORIZATION }}
+          READ_TOKEN: ${{ github.token }}
+          TARGET_PUBLICATION_TOKEN: ${{ secrets.TARGET_PUBLICATION_TOKEN }}
+          PUBLICATION_READINESS_EVIDENCE: ${{ secrets.PUBLICATION_READINESS_EVIDENCE }}
+        id: verify
+        run: exec python3 scripts/package_publication_readiness.py
+      - name: Enforce exactly one completed authorized mode
+        env:
+          PACKAGE_OUTCOME: ${{ steps.package.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == "package" ]]; then
+            [[ "$PACKAGE_OUTCOME" == "success" && "$VERIFY_OUTCOME" == "skipped" ]]
+            [[ -f "$RUNNER_TEMP/readiness-envelope.json" && ! -L "$RUNNER_TEMP/readiness-envelope.json" ]]
+          elif [[ "$MODE" == "verify" ]]; then
+            [[ "$VERIFY_OUTCOME" == "success" && "$PACKAGE_OUTCOME" == "skipped" ]]
+            [[ ! -e "$RUNNER_TEMP/readiness-envelope.json" && ! -L "$RUNNER_TEMP/readiness-envelope.json" ]]
+          else
+            exit 1
+          fi
+      - name: Upload ciphertext only
+        if: inputs.mode == 'package'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: publication-readiness-envelope
+          path: ${{ runner.temp }}/readiness-envelope.json
+          if-no-files-found: error
+          retention-days: 1
   canary:
-    if: ${{ github.repository == 'Young-Consultations/slugger' && github.ref == 'refs/tags/codex-adapter-v5.1.0' && github.run_attempt == 1 }}
+    if: ${{ inputs.mode == 'canary' && github.repository == 'Young-Consultations/slugger' && github.ref == 'refs/heads/review/v51-readiness-handoff' && github.actor == 'mightyjoe909' && github.triggering_actor == 'mightyjoe909' && github.run_attempt == 1 && github.sha == inputs.expected_helper_sha && github.workflow_sha == inputs.expected_helper_sha && inputs.confirmation == 'publish-one-draft' }}
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: slugger-codex-production
@@ -36,6 +174,7 @@ jobs:
           persist-credentials: false
       - name: Verify immutable authorization and publish one bounded draft
         env:
+          EXPECTED_HELPER_SHA: ${{ inputs.expected_helper_sha }}
           CANARY_ID: ${{ inputs.canary_id }}
           CANARY_BASE_SHA: ${{ inputs.base_sha }}
           CANARY_CONFIRMATION: ${{ inputs.confirmation }}

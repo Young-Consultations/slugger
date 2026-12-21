@@ -11,8 +11,9 @@ from publication_canary_transport import (
     authorization, body, marker_path, run, title,
 )
 
-EXEC = "a" * 40
-CONTROL = "b" * 40
+EXEC = "24ddbbded873b23b32fdd3066b888f54f0eff1e0"
+HELPER = "a" * 40
+CONTROL = "cc86d370e9db713f804bac6902fb4597f2f3e592"
 BASE = "c" * 40
 TREE = "d" * 40
 HEAD = "e" * 40
@@ -25,13 +26,14 @@ URL = "https://github.com/" + TARGET + "/pull/7"
 def env():
     return {
         "GITHUB_REPOSITORY": TARGET, "GITHUB_EVENT_NAME": "workflow_dispatch",
-        "GITHUB_REF": "refs/tags/" + ADAPTER_TAG, "GITHUB_WORKFLOW_REF": WORKFLOW,
-        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": EXEC, "GITHUB_WORKFLOW_SHA": EXEC,
+        "GITHUB_REF": "refs/heads/review/v51-readiness-handoff", "GITHUB_WORKFLOW_REF": WORKFLOW,
+        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": HELPER, "GITHUB_WORKFLOW_SHA": HELPER,
+        "EXPECTED_HELPER_SHA": HELPER,
         "GITHUB_ACTOR": OWNER, "GITHUB_TRIGGERING_ACTOR": OWNER, "CANARY_APPROVER": OWNER,
         "CANARY_PUBLISHER": PUBLISHER, "CANARY_ID": "test-1", "CANARY_BASE_SHA": BASE,
-        "AUTHORIZED_CONTROL_PLANE_SHA": CONTROL, "PUBLICATION_POLICY_REVISION": "1",
+        "AUTHORIZED_CONTROL_PLANE_SHA": CONTROL, "PUBLICATION_POLICY_REVISION": "v51-cutover-20261220-01",
         "CANARY_CONFIRMATION": "publish-one-draft",
-        "CANARY_AUTHORIZATION": ":".join(("automation-safe", "test-1", EXEC, CONTROL, BASE, "1", PUBLISHER)),
+        "CANARY_AUTHORIZATION": ":".join(("automation-safe", "test-1", EXEC, CONTROL, BASE, "v51-cutover-20261220-01", PUBLISHER, HELPER)),
     }
 
 
@@ -49,6 +51,7 @@ class Fake:
         self.posts = []
         self.reads = []
         self.permission = True
+        self.enabled = False
         self.control_sha = CONTROL
         self.adapter_sha = EXEC
         self.main_sha = BASE
@@ -107,7 +110,7 @@ class Fake:
         if path == C + "/contents/release/current-runtime.json?ref=main":
             return b64({"release_state": "published", "control_plane": {
                 "tag": RECEIVER, "tag_published": True, "tag_commit_sha": CONTROL},
-                "targets": {TARGET: {"enabled": True, "workflow_ref": workflow}}})
+                "targets": {TARGET: {"enabled": self.enabled, "workflow_ref": workflow}}})
         if path == C + "/contents/config/codex-repositories.json?ref=" + CONTROL:
             return b64({"registry_format_version": 1, "repositories": {TARGET: {
                 "workflow_ref": workflow, "draft_pr_only": True, "conformance": {
@@ -175,8 +178,9 @@ class TransportTests(unittest.TestCase):
     def test_context_denials(self):
         for key, val in (("GITHUB_REF", "refs/heads/main"), ("GITHUB_RUN_ATTEMPT", "2"),
                          ("GITHUB_ACTOR", "foreign"), ("GITHUB_TRIGGERING_ACTOR", "foreign"),
-                         ("GITHUB_WORKFLOW_SHA", BASE), ("GITHUB_WORKFLOW_REF", "foreign"),
+                         ("GITHUB_WORKFLOW_SHA", BASE), ("EXPECTED_HELPER_SHA", BASE), ("GITHUB_WORKFLOW_REF", "foreign"),
                          ("CANARY_CONFIRMATION", ""), ("CANARY_AUTHORIZATION", ""),
+                         ("AUTHORIZED_CONTROL_PLANE_SHA", BASE), ("PUBLICATION_POLICY_REVISION", "stale-policy"),
                          ("OPENAI_API_KEY", "synthetic"), ("CODEX_ROUTER_TOKEN", "synthetic")):
             with self.subTest(key=key):
                 with patch.dict(self.env, {key: val}):
@@ -185,7 +189,7 @@ class TransportTests(unittest.TestCase):
 
     def test_release_and_permission_denials(self):
         for key, val in (("control_sha", BASE), ("registry_sha", BASE), ("adapter_sha", BASE),
-                         ("main_sha", EXEC), ("publisher", OWNER), ("permission", False),
+                         ("main_sha", EXEC), ("publisher", OWNER), ("permission", False), ("enabled", True),
                          ("unreadable", True), ("base_marker", True)):
             with self.subTest(key=key):
                 prior = getattr(self.fake, key)

@@ -19,7 +19,11 @@ ADAPTER_TAG = "codex-adapter-v5.1.0"
 CONTROL = "Young-Consultations/.github"
 T = "/repos/" + TARGET
 C = "/repos/" + CONTROL
-WORKFLOW = TARGET + "/.github/workflows/publication-canary.yml@refs/tags/" + ADAPTER_TAG
+HELPER_REF = "refs/heads/review/v51-readiness-handoff"
+IMMUTABLE_ADAPTER = "24ddbbded873b23b32fdd3066b888f54f0eff1e0"
+IMMUTABLE_CONTROL = "cc86d370e9db713f804bac6902fb4597f2f3e592"
+HANDOFF_POLICY = "v51-cutover-20261220-01"
+WORKFLOW = TARGET + "/.github/workflows/publication-canary.yml@" + HELPER_REF
 WRITES = {T + "/git/trees", T + "/git/commits", T + "/git/refs", T + "/pulls"}
 LIMIT = 2_000_000
 
@@ -78,10 +82,11 @@ class GitHub:
 def authorization(env):
     require(env.get("GITHUB_REPOSITORY") == TARGET
             and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-            and env.get("GITHUB_REF") == "refs/tags/" + ADAPTER_TAG
+            and env.get("GITHUB_REF") == HELPER_REF
             and env.get("GITHUB_WORKFLOW_REF") == WORKFLOW
             and env.get("GITHUB_RUN_ATTEMPT") == "1"
-            and env.get("GITHUB_SHA") == env.get("GITHUB_WORKFLOW_SHA")
+            and exact_sha(env.get("EXPECTED_HELPER_SHA"))
+            and env.get("GITHUB_SHA") == env.get("GITHUB_WORKFLOW_SHA") == env.get("EXPECTED_HELPER_SHA")
             and env.get("CANARY_CONFIRMATION") == "publish-one-draft",
             "canary requires first-attempt immutable manual workflow authorization")
     owner = env.get("CANARY_APPROVER", "")
@@ -95,11 +100,15 @@ def authorization(env):
                 "AI_SDLC_RESULT_WRITER_PRIVATE_KEY", "RESULT_WRITER_PRIVATE_KEY",
                 "CODEX_ROUTER_TOKEN", "CODEX_RESULT_TOKEN")),
             "unrelated execution credential present")
-    plan = Plan(env.get("CANARY_ID", ""), env.get("GITHUB_SHA", ""),
+    require(env.get("AUTHORIZED_CONTROL_PLANE_SHA") == IMMUTABLE_CONTROL
+            and env.get("PUBLICATION_POLICY_REVISION") == HANDOFF_POLICY,
+            "control-plane or policy scope mismatch")
+    plan = Plan(env.get("CANARY_ID", ""), IMMUTABLE_ADAPTER,
                 env.get("AUTHORIZED_CONTROL_PLANE_SHA", ""),
                 env.get("CANARY_BASE_SHA", ""), env.get("PUBLICATION_POLICY_REVISION", ""))
     binding = ":".join(("automation-safe", plan.run_id, plan.executor_sha,
-                        plan.control_plane_sha, plan.base_sha, plan.policy_revision, publisher))
+                        plan.control_plane_sha, plan.base_sha, plan.policy_revision, publisher,
+                        env["EXPECTED_HELPER_SHA"]))
     require(env.get("CANARY_AUTHORIZATION") == binding,
             "exact owner-approved canary authorization missing")
     return plan, publisher
@@ -122,7 +131,7 @@ def release_check(reader, plan):
     target_ref = TARGET + "/.github/workflows/codex-execute.yml@" + ADAPTER_TAG
     require(runtime["release_state"] == "published" and cp["tag"] == RECEIVER
             and cp["tag_published"] is True and cp["tag_commit_sha"] == sha
-            and runtime["targets"][TARGET]["enabled"] is True
+            and runtime["targets"][TARGET]["enabled"] is False
             and runtime["targets"][TARGET]["workflow_ref"] == target_ref,
             "control-plane publication attestation mismatch")
     registry = json.loads(content(reader, C, "config/codex-repositories.json", sha))
