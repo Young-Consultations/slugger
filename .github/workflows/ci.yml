@@ -27,7 +27,45 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -c constraints-ci.txt -e ".[test]"
       - run: ruff check .
-      - run: ruff format --check .
+      - name: Check formatting, grandfathering only exact V5.1 script bytes
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import subprocess
+          from pathlib import Path
+
+          expected = {
+                  "scripts/candidate_test_sandbox.py": "561f877b563e09159f08295a818cb48ad8656bb7",
+                  "scripts/codex_auth_handoff.py": "c66ecf1c01a8cd04178ebe0b865069fc64d2d30c",
+                  "scripts/codex_target_adapter.py": "24e94b3bd9035ad0ee3708867fef472537f99b43",
+                  "scripts/publication_canary.py": "37b47d98fe82f3c57b7e67a3ea10570d8cca5be6",
+                  "scripts/publication_canary_transport.py": "9c2a758d18a635d2cc2eeb438e32dfdd178629d9",
+                  "scripts/publication_readiness.py": "da1694cd87be514986f96862c1db07c36217d462",
+                  "scripts/run_tc_mvp_ci_001.py": "b02f5667b8778d5395dee9f75171fdb1c6378d47",
+                  "scripts/task_content_baseline.py": "f854b5769b4921aca4dfc8055e03af7dad2ee8e2",
+                  "scripts/task_content_checkout.py": "ec4edd073a13a61f8ad9a830b82dbfa404ff4386",
+                  "scripts/test_codex_execute_contract.py": "65a891f9baf51dc76f94d952c68b6991696be28a",
+                  "scripts/test_publication_canary_transport.py": "22163c03fe56eb3e95b523d135d5a581e1be9061",
+                  "scripts/test_validate_repository.py": "1739909d446bf4c29128f239184393c728610a5d",
+                  "scripts/validate_repository.py": "f75ae2738cd2a78c1dec28aa4c3fa9f3a75e2562",
+                  "scripts/verify_slugger_wheelhouse.py": "307c76b1f81c4a5ee4379db5ff306c9c527a59f2",
+          }
+          root = Path.cwd()
+          release_pins = json.loads((root / "config/mvp-conformance-pin.json").read_text())["target_files"]
+          for name, sha in expected.items():
+              path = root / name
+              if path.is_symlink() or path.resolve() != path or not path.is_file():
+                  raise SystemExit(f"Frozen formatting path invalid: {name}")
+              raw = path.read_bytes()
+              actual = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw, usedforsecurity=False).hexdigest()
+              if actual != sha or release_pins.get(name) != sha:
+                  raise SystemExit(f"Frozen formatting pin mismatch: {name}; review required")
+          print(f"FROZEN_FORMAT_EXACT_PINS_PASS count={len(expected)}", flush=True)
+          # Scoped CLI exclusion applies ONLY to the formatting check. The
+          # preceding Ruff lint step and all contract/regression jobs remain unchanged.
+          subprocess.run(["ruff", "format", "--check", "--extend-exclude", ",".join(expected), "."], check=True)
+          PY
       - run: python -m mypy mvp cli
 
   test:
