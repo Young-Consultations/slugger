@@ -33,7 +33,7 @@ def test_exact_inputs():
 def test_single_pinned_receiver_and_no_dispatch_activation_override():
     text = TARGET.read_text()
     assert workflow()["jobs"]["report"]["uses"] == (
-        "Young-Consultations/.github/.github/workflows/codex-result-receiver.yml@ai-sdlc-v5.0.0"
+        "Young-Consultations/.github/.github/workflows/codex-result-receiver.yml@ai-sdlc-v5.1.0"
     )
     trigger = workflow().get("on", workflow().get(True))
     assert set(trigger) == {"workflow_dispatch"}

@@ -32,7 +32,7 @@ def test_target_exposes_exact_two_input_dispatch_and_pinned_receiver() -> None:
         "execution_input_json",
         "concurrency_group",
     ]
-    assert "uses: Young-Consultations/.github/.github/workflows/codex-result-receiver.yml@ai-sdlc-v5.0.0" in text
+    assert "uses: Young-Consultations/.github/.github/workflows/codex-result-receiver.yml@ai-sdlc-v5.1.0" in text
     assert text.count("codex-result-receiver.yml@") == 1
     assert "CODEX_TRUSTED_JOURNAL_AUTHORS" not in text
     assert "secrets: inherit" not in text
