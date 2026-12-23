@@ -34,7 +34,7 @@ def test_target_exposes_exact_two_input_dispatch_and_pinned_receiver() -> None:
     ]
     receiver_ref = (
         "uses: Young-Consultations/.github/.github/workflows/"
-        "codex-result-receiver.yml@ai-sdlc-v5.1.0"
+        "codex-result-receiver.yml@ai-sdlc-v5.1.1"
     )
     assert receiver_ref in text
     assert text.count("codex-result-receiver.yml@") == 1
