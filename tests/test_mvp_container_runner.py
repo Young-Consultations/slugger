@@ -1,13 +1,16 @@
+import errno
 import json
 import shutil
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from mvp.container_runner import (
     ContainerCommand,
     ContainerizedVerifierRunner,
+    _prepare_evidence_dir,
     load_inner_evidence,
 )
 
@@ -23,12 +26,20 @@ def test_container_command_applies_restricted_policy(tmp_path: Path) -> None:
     root.mkdir()
     project = root / "project"
     project.mkdir()
-    command = ContainerizedVerifierRunner().build_command(
-        repo_root=repo,
-        approved_project=project,
-        workspace_root=root,
-        project_name="codex-cli-demo",
-    )
+    # Static command policy must not depend on the host's UID/GID mapping.
+    # Exercise the actual non-root permission fallback without changing host ownership.
+    with patch(
+        "mvp.container_runner.os.chown",
+        side_effect=PermissionError(errno.EPERM, "synthetic non-root ownership denial"),
+    ) as chown:
+        command = ContainerizedVerifierRunner().build_command(
+            repo_root=repo,
+            approved_project=project,
+            workspace_root=root,
+            project_name="codex-cli-demo",
+        )
+    chown.assert_called_once_with(command.evidence_dir, 1000, 1000)
+    assert command.evidence_dir.stat().st_mode & 0o777 == 0o733
     argv = list(command.argv)
     assert "--rm" in argv
     assert "--network" in argv and argv[argv.index("--network") + 1] == "none"
@@ -58,12 +69,20 @@ def test_container_command_keeps_project_below_workspace_and_writes_evidence_to_
     project = root / "approved-project"
     project.mkdir()
 
-    command = ContainerizedVerifierRunner().build_command(
-        repo_root=repo,
-        approved_project=project,
-        workspace_root=root,
-        project_name="codex-cli-demo",
-    )
+    # Static command policy must not depend on the host's UID/GID mapping.
+    # Exercise the actual non-root permission fallback without changing host ownership.
+    with patch(
+        "mvp.container_runner.os.chown",
+        side_effect=PermissionError(errno.EPERM, "synthetic non-root ownership denial"),
+    ) as chown:
+        command = ContainerizedVerifierRunner().build_command(
+            repo_root=repo,
+            approved_project=project,
+            workspace_root=root,
+            project_name="codex-cli-demo",
+        )
+    chown.assert_called_once_with(command.evidence_dir, 1000, 1000)
+    assert command.evidence_dir.stat().st_mode & 0o777 == 0o733
     argv = list(command.argv)
     joined = " ".join(argv)
     mounts = _mount_values(argv)
@@ -97,6 +116,33 @@ def test_container_command_keeps_project_below_workspace_and_writes_evidence_to_
         "--project-dir",
     ]
     assert "cli.main" not in argv
+
+
+def test_evidence_dir_successful_ownership_change_keeps_private_mode(
+    tmp_path: Path,
+) -> None:
+    evidence = tmp_path / "evidence"
+    evidence.mkdir(mode=0o755)
+    with patch("mvp.container_runner.os.chown") as chown:
+        _prepare_evidence_dir(evidence, "1000:1000")
+    chown.assert_called_once_with(evidence, 1000, 1000)
+    assert evidence.stat().st_mode & 0o777 == 0o700
+
+
+def test_evidence_dir_non_permission_error_stays_fail_closed(tmp_path: Path) -> None:
+    evidence = tmp_path / "evidence"
+    evidence.mkdir(mode=0o700)
+    # A real unmapped UID/GID may produce EINVAL in a user namespace.
+    # The actual container path must not widen permissions for that error.
+    with patch(
+        "mvp.container_runner.os.chown",
+        side_effect=OSError(errno.EINVAL, "synthetic unmapped identity"),
+    ) as chown:
+        with pytest.raises(OSError) as exc:
+            _prepare_evidence_dir(evidence, "1000:1000")
+    chown.assert_called_once_with(evidence, 1000, 1000)
+    assert exc.value.errno == errno.EINVAL
+    assert evidence.stat().st_mode & 0o777 == 0o700
 
 
 def test_inner_evidence_validation_accepts_successful_container_evidence(
