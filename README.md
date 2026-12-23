@@ -15,30 +15,41 @@ result.
 
 The issue #135 recovery work is no longer an unpublished candidate. The current
 organization registry binds Slugger to immutable target
-`codex-adapter-v2.3.2` at
-`797f239579bf56fbd5d11d98a1a6b5bad36d98a8`, with passing
-`TC-MVP-CI-001` evidence. Slugger is **disabled** in the current published
-2.4.5 runtime state, and no Slugger REAL execution or Slugger-specific live
-receiver acceptance is claimed. Current target activation is separate mutable
-control-plane state enforced by the organization router.
+`codex-adapter-v5.1.2` at
+`ede0e79bcb137c4e5d5c319a046317a1d212a73a`, with successful first-attempt
+`TC-MVP-CI-001` verify-only evidence and one canonical receiver/source
+projection at Young-Consultations/portfolio-tasks#185. Slugger is **enabled**
+for this target in the current published 5.1.2 runtime state. This proves
+publication readiness and no-model draft-governed delivery behavior only; it is
+not a claim of REAL implementation acceptance. Current target activation remains
+separate mutable control-plane state enforced by the organization router.
 
 The single `.github/workflows/codex-execute.yml` remains the canonical target
-entry point; there is no parallel target adapter. Its exact 2.3.2 workflow/adapter
+entry point; there is no parallel target adapter. Its exact 5.1.2 workflow/adapter
 content and receiver pin are immutable target evidence and are not rewritten by
 this documentation reconciliation. There is currently no supported local CLI,
 manual Codex demo, publication, certification, release, or full-SDLC execution
 path.
 
 The organization source/control plane is currently published as
-`ai-sdlc-v2.4.5`. Slugger's target-specific compatibility evidence remains:
+`ai-sdlc-v5.1.2`. Slugger's target-specific compatibility evidence remains:
 
 ```text
-target adapter: codex-adapter-v2.3.2
-target commit: 797f239579bf56fbd5d11d98a1a6b5bad36d98a8
-shared compatibility source: Young-Consultations/.github@e27b8a541afbd27b4be5606a19ffa43637ad312a
+target adapter: codex-adapter-v5.1.2
+target commit: ede0e79bcb137c4e5d5c319a046317a1d212a73a
+shared compatibility source: Young-Consultations/.github@218229b9c330af45d4bfe27764d2fe8d624d8f0b
 contract: ai-sdlc-contract/v2
 fixture manifest: TC-MVP-CI-001 v2.3.0 (29 scenarios)
 ```
+
+Delivery evidence for this first narrowly scoped REAL Slugger governed
+implementation is verify-only and draft-only:
+
+- exactly one governed implementation delivery
+- exactly one first-attempt target execution
+- at most one managed draft pull request
+- canonical receiver/source projection: Young-Consultations/portfolio-tasks#185
+- no retries, reapproval, replay, or automatic enablement of other targets
 
 Canonical schemas and fixtures remain owned by the organization control plane.
 The byte-identical copies checked in here are offline validation inputs bound to
@@ -84,7 +95,8 @@ contracts, routing, registration, compatibility, or result receiving; human
 review or merge; release, deployment, or production decisions; or sibling
 repository implementation. Automation will end at a draft pull request and a
 canonical result. Local implementation and conformance do not enable the target;
-activation remains an organization control-plane decision.
+activation remains an organization control-plane decision with fail-closed
+behavior and deny-only rollback authority. Human review and merge remain required.
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), and
 [`docs/mvp-merge-governance.md`](docs/mvp-merge-governance.md) before contributing.
