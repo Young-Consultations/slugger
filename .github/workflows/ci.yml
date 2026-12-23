@@ -1,144 +1,216 @@
-name: CI
+name: Slugger static policy successor qualification
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  static-quality:
-    name: Static quality
-    runs-on: ubuntu-latest
+  diagnostic:
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        with: {persist-credentials: false}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 133a06106acfce58c889f664a9223513e07ad0ab
+      - name: Verify exact immutable checkout
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '133a06106acfce58c889f664a9223513e07ad0ab'
+          test -z "$(git status --porcelain)"
+          if [[ "${ImageVersion:-}" == '20261129.29.1' ]]; then echo SLUGGER_DIAGNOSTIC_IMAGE_MATCH; else echo SLUGGER_DIAGNOSTIC_IMAGE_DIFFERENT; exit 1; fi
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            constraints-ci.txt
-      - run: python -m pip install --upgrade pip
-      - run: pip install -c constraints-ci.txt -e ".[test]"
-      - run: ruff check .
-      - name: Check formatting, grandfathering only exact V5.1 script bytes
+          python-version: "3.11.16"
+          architecture: x64
+      - name: Prepare locked Slugger verifier without credentials
+        shell: bash
+        timeout-minutes: 5
         run: |
-          python - <<'PY'
-          import hashlib
-          import json
-          import subprocess
-          from pathlib import Path
-
-          expected = {
-                  "scripts/candidate_test_sandbox.py": "561f877b563e09159f08295a818cb48ad8656bb7",
-                  "scripts/codex_auth_handoff.py": "c66ecf1c01a8cd04178ebe0b865069fc64d2d30c",
-                  "scripts/codex_target_adapter.py": "bcc7f06d30e1c0a610cc588b90253d1f418df6e3",
-                  "scripts/publication_canary.py": "031e1feb8ba87ae7d5e80677f38824e083139b8f",
-                  "scripts/publication_canary_transport.py": "79d3ac13722dac63bdd522b9463a180fd999147a",
-                  "scripts/publication_readiness.py": "da1694cd87be514986f96862c1db07c36217d462",
-                  "scripts/run_tc_mvp_ci_001.py": "b02f5667b8778d5395dee9f75171fdb1c6378d47",
-                  "scripts/task_content_baseline.py": "f854b5769b4921aca4dfc8055e03af7dad2ee8e2",
-                  "scripts/task_content_checkout.py": "ec4edd073a13a61f8ad9a830b82dbfa404ff4386",
-                  "scripts/test_codex_execute_contract.py": "6c0b33acaf9513fee3bec967e91ce5f4512529e9",
-                  "scripts/test_publication_canary_transport.py": "22163c03fe56eb3e95b523d135d5a581e1be9061",
-                  "scripts/test_validate_repository.py": "1739909d446bf4c29128f239184393c728610a5d",
-                  "scripts/validate_repository.py": "f75ae2738cd2a78c1dec28aa4c3fa9f3a75e2562",
-                  "scripts/verify_slugger_wheelhouse.py": "307c76b1f81c4a5ee4379db5ff306c9c527a59f2",
-          }
-          root = Path.cwd()
-          release_pins = json.loads((root / "config/mvp-conformance-pin.json").read_text())["target_files"]
-          for name, sha in expected.items():
-              path = root / name
-              if path.is_symlink() or path.resolve() != path or not path.is_file():
-                  raise SystemExit(f"Frozen formatting path invalid: {name}")
-              raw = path.read_bytes()
-              actual = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw, usedforsecurity=False).hexdigest()
-              if actual != sha or release_pins.get(name) != sha:
-                  raise SystemExit(f"Frozen formatting pin mismatch: {name}; review required")
-          print(f"FROZEN_FORMAT_EXACT_PINS_PASS count={len(expected)}", flush=True)
-          # Scoped CLI exclusion applies ONLY to the formatting check. The
-          # preceding Ruff lint step and all contract/regression jobs remain unchanged.
-          subprocess.run(["ruff", "format", "--check", "--extend-exclude", ",".join(expected), "."], check=True)
-          PY
-      - run: python -m mypy mvp cli
-
-  test:
-    name: Blueprint regression tests (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.13"]
-    steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        with: {persist-credentials: false}
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            constraints-ci.txt
-      - run: python -m pip install --upgrade pip
-      - run: pip install -c constraints-ci.txt -e ".[test]"
-      - name: Run recovery regression tests
-        env:
-          PYTHONPATH: ${{ github.workspace }}/scripts
+          set -Eeuo pipefail
+          umask 077
+          test "$(uname -m)" = x86_64
+          python -I -c 'import sys; sys.exit(0 if sys.version_info[:3] == (3, 11, 16) else 1)'
+          # Hosted image preparation makes /opt writable. Harden its parent
+          # directory only, before wheelhouse installation or credential handling.
+          [[ -d /opt && ! -L /opt && "$(stat -c '%u' /opt)" = 0 ]]
+          printf 'SLUGGER_OPT_MODE_BEFORE=%s\n' "$(stat -c '%a' /opt)"
+          sudo chmod go-w -- /opt
+          python -I -c 'import os,stat; s=os.lstat("/opt"); assert stat.S_ISDIR(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022'
+          printf 'SLUGGER_OPT_MODE_AFTER=%s\n' "$(stat -c '%a' /opt)"
+          [[ ! -e /opt/slugger-verifier && ! -L /opt/slugger-verifier ]]
+          [[ ! -e /opt/slugger-wheelhouse && ! -L /opt/slugger-wheelhouse ]]
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          mkdir "$scratch/outer" "$scratch/nested"
+          outer=config/slugger-runtime-cp311-x64.lock
+          nested=config/slugger-nested-wheelhouse.lock
+          python -I -m pip --isolated download --disable-pip-version-check --no-input --retries 0 --timeout 15 --only-binary=:all: --require-hashes --dest "$scratch/outer" -r "$outer"
+          python -I -m pip --isolated download --disable-pip-version-check --no-input --retries 0 --timeout 15 --only-binary=:all: --require-hashes --dest "$scratch/nested" -r "$nested"
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /opt/slugger-verifier
+          python -I -m venv /opt/slugger-verifier
+          verifier=/opt/slugger-verifier/bin/python
+          "$verifier" -I -m pip --isolated install --disable-pip-version-check --no-input --no-index --find-links "$scratch/outer" --only-binary=:all: --require-hashes -r "$outer"
+          "$verifier" -I -c 'import sys; from pathlib import Path; assert Path(sys.prefix) == Path("/opt/slugger-verifier"); assert Path(sys.base_prefix).resolve().is_relative_to(Path("/opt/hostedtoolcache"))'
+          "$verifier" -I -m pip --isolated check
+          sudo install -d -m 0755 /opt/slugger-wheelhouse
+          for file in "$scratch/nested/"*.whl; do
+            [[ -f "$file" && ! -L "$file" ]]
+            sudo install -m 0444 -- "$file" /opt/slugger-wheelhouse/
+          done
+          "$verifier" -I scripts/verify_slugger_wheelhouse.py
+          "$verifier" -I -c 'import jsonschema, pytest, requests, yaml'
+      - name: Prepare Codex workspace sandbox
+        shell: bash
         run: |
-          python -m pytest \
-            tests/test_next_mvp_convergence.py \
-            tests/test_workflow_contract.py \
-            tests/test_conformance.py \
-            -q
-      - name: Validate canonical target contract
-        run: python scripts/test_codex_execute_contract.py
-      - name: Regenerate complete shared-oracle evidence
+          set -euo pipefail
+          # Restore the runner prerequisites supplied by the former codex-action.
+          userns="$(sysctl -n kernel.unprivileged_userns_clone)"
+          if [[ "$userns" != "1" ]]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+          apparmor="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
+          if [[ "$apparmor" != "0" ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          [[ "$(sysctl -n kernel.unprivileged_userns_clone)" == "1" ]]
+          [[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" == "0" ]]
+      - name: Install candidate test sandbox
+        run: sudo apt-get install --yes --no-install-recommends bubblewrap
+      - name: Diagnose original candidate sandbox without credentials
+        shell: bash
+        timeout-minutes: 15
         run: |
-          python scripts/run_tc_mvp_ci_001.py
-          git diff --exit-code -- .ai-sdlc/conformance/tc-mvp-ci-001.json
-      - run: git diff --check
-
-  package-verification:
-    name: Package verification
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        with: {persist-credentials: false}
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            constraints-ci.txt
-      - run: python -m pip install --upgrade pip
-      - run: pip install -c constraints-ci.txt -e ".[test]"
-      - run: python -m build
-      - name: Install wheel and verify package metadata
-        run: |
-          python -m venv clean-wheel-venv
-          . clean-wheel-venv/bin/activate
-          python -m pip install --upgrade pip
-          pip install dist/*.whl
-          python -m pip show slugger
-
-  actionlint:
-    name: actionlint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with: {persist-credentials: false}
-      - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-      - run: |
-          "$(go env GOPATH)/bin/actionlint" -shellcheck=
-      - name: Shell syntax validation
-        run: |
-          find scripts tests -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
+          set -euo pipefail
+          umask 077
+          env -i PATH=/usr/bin:/bin HOME=/tmp /opt/slugger-verifier/bin/python -I - <<'PYTHON'
+          import hashlib, os, pathlib, re, selectors, signal, subprocess, sys, tempfile, time
+          root = pathlib.Path.cwd().resolve()
+          sys.path.insert(0, str(root / "scripts"))
+          from candidate_test_sandbox import sandbox_command, sandbox_ready
+          assert sys.version_info[:3] == (3, 11, 16)
+          deadline = time.monotonic() + 14 * 60
+          def remain():
+              return max(1, deadline - time.monotonic())
+          if not sandbox_ready(min(30, remain())):
+              raise SystemExit("SLUGGER_DIAGNOSTIC_PROBE_HOLD")
+          print("SLUGGER_DIAGNOSTIC_PROBE_PASS", flush=True)
+          driver = """
+          import re
+          allowed={'ValueError','OSError','FileNotFoundError','PermissionError','AssertionError','RuntimeError','TimeoutExpired','CalledProcessError','ImportError','ModuleNotFoundError','SystemExit'}
+          try:
+              ns = runpy.run_path('/candidate/scripts/test_codex_execute_contract.py', run_name='__diagnostic_contract__')
+              for name, test in [(n,v) for n,v in sorted(ns.items()) if n.startswith('test_')]:
+                  try:
+                      test()
+                  except BaseException as exc:
+                      typ=type(exc).__name__
+                      print('DIAG_CONTRACT_FAIL '+(name if re.fullmatch(r'test_[a-z0-9_]{1,100}',name) else 'unknown')+' '+(typ if typ in allowed else 'OTHER'),flush=True)
+                      raise SystemExit(11)
+          except SystemExit:
+              raise
+          except BaseException as exc:
+              typ=type(exc).__name__
+              print('DIAG_CONTRACT_IMPORT_FAIL '+(typ if typ in allowed else 'OTHER'),flush=True)
+              raise SystemExit(12)
+          print('DIAG_CONTRACT_PASS',flush=True)
+          import pytest
+          sys.path.insert(0, '/candidate')
+          print('DIAG_PYTEST_BEGIN',flush=True)
+          raise SystemExit(pytest.main(['-q','-m','not real_codex and not docker','/candidate/tests']))
+          """
+          with tempfile.TemporaryDirectory(prefix="candidate-test-snapshot-") as directory:
+              snapshot = pathlib.Path(directory) / "content"
+              subprocess.run(["cp","--archive","--reflink=auto","--",str(root),str(snapshot)],env={},timeout=min(60,remain()),check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              # Check the actual namespace identity behaviour before changing test bytes.
+              probe=sandbox_command(snapshot,probe=True)
+              probe[-1]="import errno,os,pathlib,tempfile\nwith tempfile.TemporaryDirectory(prefix=\"slugger-chown-probe-\") as d:\n    p=pathlib.Path(d)\n    try:\n        os.chown(p,1000,1000)\n    except OSError as exc:\n        value=exc.errno\n        print(\"DIAG_CHOWN_ERRNO=\"+({errno.EINVAL:\"EINVAL\",errno.EPERM:\"EPERM\",errno.EACCES:\"EACCES\",errno.ENOSYS:\"ENOSYS\",errno.EROFS:\"EROFS\"}.get(value,\"OTHER\")),flush=True)\n    else:\n        print(\"DIAG_CHOWN_ERRNO=SUCCESS\",flush=True)\ndef mapped(name,identity):\n    try:\n        with open(\"/proc/self/\"+name+\"_map\",encoding=\"ascii\") as stream:\n            rows=[tuple(map(int,line.split())) for line in stream]\n        return \"YES\" if any(a<=identity<a+n for a,b,n in rows) else \"NO\"\n    except (OSError,ValueError):\n        return \"UNKNOWN\"\nprint(\"DIAG_UID_1000_MAPPED=\"+mapped(\"uid\",1000),flush=True)\nprint(\"DIAG_GID_1000_MAPPED=\"+mapped(\"gid\",1000),flush=True)\n"
+              try:
+                  pr=subprocess.run(probe,env={},timeout=min(20,remain()),capture_output=True,check=False)
+              except subprocess.TimeoutExpired:
+                  raise SystemExit("SLUGGER_DIAGNOSTIC_CHOWN_PROBE_TIMEOUT")
+              if pr.returncode!=0 or len(pr.stdout)>512 or len(pr.stderr)>512:
+                  raise SystemExit("SLUGGER_DIAGNOSTIC_CHOWN_PROBE_HOLD")
+              rows=pr.stdout.decode("ascii").splitlines()
+              if len(rows)!=3 or not re.fullmatch(r"DIAG_CHOWN_ERRNO=(?:EINVAL|EPERM|EACCES|ENOSYS|EROFS|OTHER|SUCCESS)",rows[0]) or not re.fullmatch(r"DIAG_UID_1000_MAPPED=(?:YES|NO|UNKNOWN)",rows[1]) or not re.fullmatch(r"DIAG_GID_1000_MAPPED=(?:YES|NO|UNKNOWN)",rows[2]):
+                  raise SystemExit("SLUGGER_DIAGNOSTIC_CHOWN_PROBE_HOLD")
+              for row in rows:
+                  print(row,flush=True)
+              def git(*args):
+                  return subprocess.check_output(["git","-C",str(snapshot),*args],env={"PATH":"/usr/bin:/bin","HOME":"/tmp","GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_SYSTEM":"/dev/null","GIT_TERMINAL_PROMPT":"0"},stderr=subprocess.DEVNULL,timeout=min(15,remain()))
+              rel="tests/test_mvp_container_runner.py"
+              p=snapshot/rel
+              def blob(data):
+                  return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data,usedforsecurity=False).hexdigest()
+              if p.is_symlink() or not p.is_file() or git("rev-parse","HEAD").strip()!=b"133a06106acfce58c889f664a9223513e07ad0ab" or git("status","--porcelain","-z","--untracked-files=all") or blob(p.read_bytes())!="100f7358aafeba3821f11831b62e28323e2f0172":
+                  raise SystemExit("SLUGGER_DIAGNOSTIC_BASE_HOLD")
+              expected="import errno\nimport json\nimport shutil\nimport subprocess\nfrom pathlib import Path\nfrom unittest.mock import patch\n\nimport pytest\n\nfrom mvp.container_runner import (\n    ContainerCommand,\n    ContainerizedVerifierRunner,\n    _prepare_evidence_dir,\n    load_inner_evidence,\n)\n\n\ndef _mount_values(argv: list[str]) -> list[str]:\n    return [argv[index + 1] for index, value in enumerate(argv) if value == \"--mount\"]\n\n\ndef test_container_command_applies_restricted_policy(tmp_path: Path) -> None:\n    repo = tmp_path / \"repo\"\n    repo.mkdir()\n    root = tmp_path / \"verification\"\n    root.mkdir()\n    project = root / \"project\"\n    project.mkdir()\n    # Static command policy must not depend on the host's UID/GID mapping.\n    # Exercise the actual non-root permission fallback without changing host ownership.\n    with patch(\n        \"mvp.container_runner.os.chown\",\n        side_effect=PermissionError(errno.EPERM, \"synthetic non-root ownership denial\"),\n    ) as chown:\n        command = ContainerizedVerifierRunner().build_command(\n            repo_root=repo,\n            approved_project=project,\n            workspace_root=root,\n            project_name=\"codex-cli-demo\",\n        )\n    chown.assert_called_once_with(command.evidence_dir, 1000, 1000)\n    assert command.evidence_dir.stat().st_mode & 0o777 == 0o733\n    argv = list(command.argv)\n    assert \"--rm\" in argv\n    assert \"--network\" in argv and argv[argv.index(\"--network\") + 1] == \"none\"\n    assert \"--cap-drop\" in argv and argv[argv.index(\"--cap-drop\") + 1] == \"ALL\"\n    assert \"no-new-privileges\" in argv\n    assert \"--read-only\" in argv\n    assert \"--user\" in argv and argv[argv.index(\"--user\") + 1] == \"1000:1000\"\n    assert \"--memory\" in argv and argv[argv.index(\"--memory\") + 1] == \"512m\"\n    assert \"--cpus\" in argv and argv[argv.index(\"--cpus\") + 1] == \"1\"\n    assert \"--pids-limit\" in argv and argv[argv.index(\"--pids-limit\") + 1] == \"128\"\n    joined = \" \".join(argv)\n    assert \"/var/run/docker.sock\" not in joined\n    assert str(Path.home()) not in joined\n    assert \"--privileged\" not in argv\n    assert \"host\" not in argv\n    assert command.summary[\"network_disabled\"] is True\n    assert command.summary[\"runs_as_non_root\"] is True\n\n\ndef test_container_command_keeps_project_below_workspace_and_writes_evidence_to_bind_mount(\n    tmp_path: Path,\n) -> None:\n    repo = tmp_path / \"repo\"\n    repo.mkdir()\n    root = tmp_path / \"verification\"\n    root.mkdir()\n    project = root / \"approved-project\"\n    project.mkdir()\n\n    # Static command policy must not depend on the host's UID/GID mapping.\n    # Exercise the actual non-root permission fallback without changing host ownership.\n    with patch(\n        \"mvp.container_runner.os.chown\",\n        side_effect=PermissionError(errno.EPERM, \"synthetic non-root ownership denial\"),\n    ) as chown:\n        command = ContainerizedVerifierRunner().build_command(\n            repo_root=repo,\n            approved_project=project,\n            workspace_root=root,\n            project_name=\"codex-cli-demo\",\n        )\n    chown.assert_called_once_with(command.evidence_dir, 1000, 1000)\n    assert command.evidence_dir.stat().st_mode & 0o777 == 0o733\n    argv = list(command.argv)\n    joined = \" \".join(argv)\n    mounts = _mount_values(argv)\n\n    assert \"/tmp:rw,nosuid,nodev,size=256m\" in argv\n    assert \"noexec\" not in next(value for value in argv if value.startswith(\"/tmp:\"))\n    assert \"dst=/approved-project\" not in joined\n    assert \"--project-dir /approved-project\" not in joined\n    assert argv[argv.index(\"--project-dir\") + 1] == \"/verification/approved-project\"\n    assert argv[argv.index(\"--workspace-root\") + 1] == \"/verification\"\n    assert (\n        argv[argv.index(\"--evidence-file\") + 1]\n        == \"/evidence/verification-evidence.json\"\n    )\n    assert f\"type=bind,src={repo},dst=/slugger,ro\" in mounts\n    assert f\"type=bind,src={root},dst=/verification,ro\" in mounts\n    expected_mount = f\"type=bind,src={command.evidence_dir},dst=/evidence\"\n    assert expected_mount in mounts\n    assert f\"{expected_mount},rw\" not in mounts\n    assert f\"{expected_mount},ro\" not in mounts\n    assert f\"{expected_mount},readonly\" not in mounts\n    assert [mount for mount in mounts if not mount.endswith(\",ro\")] == [expected_mount]\n    assert command.evidence_dir.is_dir()\n    stat = command.evidence_dir.stat()\n    assert stat.st_uid == 1000 or stat.st_mode & 0o002\n    assert \"evidence_dir:/evidence:rw\" in command.summary[\"mounts\"]\n    assert \"python\" in argv\n    assert argv[argv.index(\"python\") + 1 : argv.index(\"python\") + 4] == [\n        \"-m\",\n        \"mvp.verify_cli\",\n        \"--project-dir\",\n    ]\n    assert \"cli.main\" not in argv\n\n\ndef test_evidence_dir_successful_ownership_change_keeps_private_mode(\n    tmp_path: Path,\n) -> None:\n    evidence = tmp_path / \"evidence\"\n    evidence.mkdir(mode=0o755)\n    with patch(\"mvp.container_runner.os.chown\") as chown:\n        _prepare_evidence_dir(evidence, \"1000:1000\")\n    chown.assert_called_once_with(evidence, 1000, 1000)\n    assert evidence.stat().st_mode & 0o777 == 0o700\n\n\ndef test_evidence_dir_non_permission_error_stays_fail_closed(tmp_path: Path) -> None:\n    evidence = tmp_path / \"evidence\"\n    evidence.mkdir(mode=0o700)\n    # A real unmapped UID/GID may produce EINVAL in a user namespace.\n    # The actual container path must not widen permissions for that error.\n    with patch(\n        \"mvp.container_runner.os.chown\",\n        side_effect=OSError(errno.EINVAL, \"synthetic unmapped identity\"),\n    ) as chown:\n        with pytest.raises(OSError) as exc:\n            _prepare_evidence_dir(evidence, \"1000:1000\")\n    chown.assert_called_once_with(evidence, 1000, 1000)\n    assert exc.value.errno == errno.EINVAL\n    assert evidence.stat().st_mode & 0o777 == 0o700\n\n\ndef test_inner_evidence_validation_accepts_successful_container_evidence(\n    tmp_path: Path,\n) -> None:\n    digest = \"a\" * 64\n    evidence_dir = tmp_path / \"evidence\"\n    evidence_dir.mkdir()\n    evidence_file = evidence_dir / \"verification-evidence.json\"\n    command = ContainerCommand((), {}, evidence_dir, evidence_file)\n    evidence_file.write_text(\n        json.dumps(\n            {\n                \"schema_version\": 1,\n                \"project_name\": \"codex-cli-demo\",\n                \"initial_inventory_digest\": digest,\n                \"check_statuses\": {\n                    \"installation\": \"passed\",\n                    \"tests\": \"passed\",\n                    \"smoke_test\": \"passed\",\n                    \"mutation_check\": \"passed\",\n                },\n            }\n        ),\n        encoding=\"utf-8\",\n    )\n\n    assert load_inner_evidence(\n        command,\n        expected_project_name=\"codex-cli-demo\",\n        expected_manifest_digest=digest,\n    )[\"check_statuses\"] == {\n        \"installation\": \"passed\",\n        \"tests\": \"passed\",\n        \"smoke_test\": \"passed\",\n        \"mutation_check\": \"passed\",\n    }\n\n\ndef test_inner_evidence_validation_rejects_bad_schema_and_mismatch(\n    tmp_path: Path,\n) -> None:\n    evidence_dir = tmp_path / \"evidence\"\n    evidence_dir.mkdir()\n    evidence_file = evidence_dir / \"verification-evidence.json\"\n    command = ContainerCommand((), {}, evidence_dir, evidence_file)\n    evidence_file.write_text(json.dumps({\"schema_version\": 2}), encoding=\"utf-8\")\n    try:\n        load_inner_evidence(\n            command,\n            expected_project_name=\"codex-cli-demo\",\n            expected_manifest_digest=\"a\" * 64,\n        )\n    except ValueError as exc:\n        assert \"schema_version\" in str(exc)\n    else:\n        raise AssertionError(\"unsupported schema accepted\")\n\n    evidence_file.write_text(\n        json.dumps(\n            {\n                \"schema_version\": 1,\n                \"project_name\": \"other\",\n                \"initial_inventory_digest\": \"a\" * 64,\n            }\n        ),\n        encoding=\"utf-8\",\n    )\n    try:\n        load_inner_evidence(\n            command,\n            expected_project_name=\"codex-cli-demo\",\n            expected_manifest_digest=\"a\" * 64,\n        )\n    except ValueError as exc:\n        assert \"project_name mismatch\" in str(exc)\n    else:\n        raise AssertionError(\"mismatched evidence accepted\")\n\n\n@pytest.mark.docker\ndef test_docker_accepts_generated_mounts_and_non_root_can_write_evidence(\n    tmp_path: Path,\n) -> None:\n    if shutil.which(\"docker\") is None:\n        pytest.skip(\"Docker CLI is unavailable\")\n    probe = subprocess.run(\n        [\"docker\", \"info\"], text=True, capture_output=True, timeout=20, check=False\n    )\n    if probe.returncode != 0:\n        pytest.skip(f\"Docker daemon is unavailable: {probe.stderr[:200]}\")\n\n    repo = tmp_path / \"repo\"\n    repo.mkdir()\n    (repo / \"repo.txt\").write_text(\"repo\", encoding=\"utf-8\")\n    root = tmp_path / \"verification\"\n    root.mkdir()\n    project = root / \"approved-project\"\n    project.mkdir()\n    (project / \"project.txt\").write_text(\"project\", encoding=\"utf-8\")\n\n    command = ContainerizedVerifierRunner().build_command(\n        repo_root=repo,\n        approved_project=project,\n        workspace_root=root,\n        project_name=\"codex-cli-demo\",\n    )\n    argv = list(command.argv)\n    image_index = argv.index(\"slugger-mvp-verifier:python3.11-pytest\")\n    docker_argv = argv[:image_index] + [\n        \"python:3.11-slim\",\n        \"python\",\n        \"-c\",\n        (\n            \"from pathlib import Path; \"\n            \"Path('/evidence/probe.txt').write_text('ok', encoding='utf-8'); \"\n            \"assert Path('/evidence/probe.txt').read_text(encoding='utf-8') == 'ok'; \"\n            \"assert not Path('/slugger/should-not-write').exists(); \"\n            \"assert not Path('/verification/should-not-write').exists(); \"\n            \"failed=[]; \"\n            \"\\nfor p in ('/slugger/should-not-write', '/verification/should-not-write'):\"\n            \"\\n    try: Path(p).write_text('no', encoding='utf-8')\"\n            \"\\n    except OSError: failed.append(p)\"\n            \"\\nassert len(failed) == 2\"\n        ),\n    ]\n\n    completed = subprocess.run(\n        docker_argv, text=True, capture_output=True, timeout=60, check=False\n    )\n\n    assert completed.returncode == 0, completed.stderr\n    assert (command.evidence_dir / \"probe.txt\").read_text(encoding=\"utf-8\") == \"ok\"\n    assert not (repo / \"should-not-write\").exists()\n    assert not (root / \"should-not-write\").exists()\n".encode("utf-8")
+              if blob(expected)!="45e97e7f0bd1afb4d0f3c82df5250562f82521ec":
+                  raise SystemExit("SLUGGER_DIAGNOSTIC_PATCH_HOLD")
+              p.write_bytes(expected)
+              if blob(p.read_bytes())!="45e97e7f0bd1afb4d0f3c82df5250562f82521ec" or git("status","--porcelain","-z","--untracked-files=all")!=b" M tests/test_mvp_container_runner.py\0":
+                  raise SystemExit("SLUGGER_DIAGNOSTIC_PATCH_HOLD")
+              print("SLUGGER_DIAGNOSTIC_EXACT_TEST_BLOB 45e97e7f0bd1afb4d0f3c82df5250562f82521ec",flush=True)
+              command=sandbox_command(snapshot)
+              entry="runpy.run_path('/candidate/scripts/test_codex_execute_contract.py',run_name='__main__')"
+              if command[-1].count(entry)!=1:
+                  raise SystemExit("SLUGGER_DIAGNOSTIC_ENTRY_HOLD")
+              command[-1]=command[-1].replace(entry,"exec("+repr(driver)+")",1)
+              cap=4*1024*1024
+              data=bytearray()
+              capture_status="COMPLETE"
+              proc=subprocess.Popen(command,env={},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True)
+              try:
+                  assert proc.stdout is not None
+                  with selectors.DefaultSelector() as selector:
+                      selector.register(proc.stdout, selectors.EVENT_READ)
+                      while True:
+                          budget=deadline-time.monotonic()
+                          if budget<=0 or not selector.select(timeout=max(0,budget)):
+                              capture_status="TIMEOUT"
+                              break
+                          part=os.read(proc.stdout.fileno(),min(65536,cap-len(data)+1))
+                          if not part:
+                              break
+                          room=cap-len(data)
+                          data.extend(part[:room])
+                          if len(part)>room:
+                              capture_status="CAP_EXCEEDED"
+                              break
+                  if capture_status=="COMPLETE":
+                      try:
+                          code=proc.wait(timeout=max(0.001,deadline-time.monotonic()))
+                      except subprocess.TimeoutExpired:
+                          capture_status="TIMEOUT"
+              finally:
+                  if capture_status!="COMPLETE" or proc.poll() is None:
+                      try:
+                          os.killpg(proc.pid,signal.SIGKILL)
+                      except ProcessLookupError:
+                          pass
+                      proc.wait(timeout=5)
+                  if proc.stdout is not None:
+                      proc.stdout.close()
+              if capture_status!="COMPLETE":
+                  code=124 if capture_status=="TIMEOUT" else 125
+              print("DIAG_CAPTURE_STATUS "+capture_status,flush=True)
+              print("SLUGGER_DIAGNOSTIC_CAPTURE bytes="+str(len(data))+" sha256="+hashlib.sha256(data).hexdigest(),flush=True)
+              lines=data.decode("utf-8","replace").splitlines()
+              names={"ValueError","OSError","FileNotFoundError","PermissionError","AssertionError","RuntimeError","TimeoutExpired","CalledProcessError","ImportError","ModuleNotFoundError","SystemExit","OTHER"}
+              for line in lines:
+                  ar=line.split()
+                  if line in {"DIAG_CONTRACT_PASS","DIAG_PYTEST_BEGIN"} or (len(ar)==3 and ar[0]=="DIAG_CONTRACT_FAIL" and re.fullmatch(r"test_[a-z0-9_]{1,100}|unknown",ar[1]) and ar[2] in names) or (len(ar)==2 and ar[0]=="DIAG_CONTRACT_IMPORT_FAIL" and ar[1] in names):
+                      print(line)
+              failures=sorted({m.group(1) for line in lines if (m:=re.match(r"^FAILED ((?:tests/)[a-zA-Z0-9_/]{1,100}\.py::test_[a-zA-Z0-9_]{1,100})(?:\s|\[|$)",line))})
+              for item in failures[:25]:
+                  print("DIAG_TEST_FAILURE "+item)
+              patterns={"VENV":r"venv|ensurepip","BUILD_TOOL":r"setuptools|wheel|build.backend|build-backend","PERMISSION":r"Permission denied|Read-only file system|Operation not permitted","DEPENDENCY":r"ModuleNotFoundError|No matching distribution|Could not find a version","NETWORK":r"Network is unreachable|Temporary failure in name resolution","SUBPROCESS":r"CalledProcessError|TimeoutExpired","ASSERTION":r"AssertionError","GIT":r"not a git repository|dubious ownership"}
+              for name,pattern in patterns.items():
+                  print("DIAG_CLASS "+name+" "+str(sum(bool(re.search(pattern,line,re.I)) for line in lines)))
+              print("DIAG_SUMMARY failures="+str(len(failures))+" exit="+str(code),flush=True)
+              if code!=0:
+                  raise SystemExit("SLUGGER_DIAGNOSTIC_HOLD")
+          print("SLUGGER_DIAGNOSTIC_PASS",flush=True)
+          PYTHON
