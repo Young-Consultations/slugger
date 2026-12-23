@@ -10,7 +10,7 @@ import re
 
 TARGET = "Young-Consultations/slugger"
 ENVIRONMENT = "slugger-codex-production"
-RECEIVER = "ai-sdlc-v5.1.1"
+RECEIVER = "ai-sdlc-v5.1.2"
 
 
 class Blocked(ValueError):
