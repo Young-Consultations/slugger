@@ -17,6 +17,14 @@ SHA = re.compile(r"[0-9a-f]{40}")
 SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
 # This first product slice excludes the live adapter and governance/control paths.
 ALLOWED_PREFIXES = ("product/", "docs/product/", "tests/product/")
+CONSULTING_REPOSITORY = "Young-Consultations/consulting-playbook"
+CONSULTING_README = "consulting/workbench/README.md"
+CONSULTING_TEST = "consulting/workbench/test_workbench.py"
+CONSULTING_PATHS = (
+    "consulting/workbench/workbench.py",
+    CONSULTING_TEST,
+    CONSULTING_README,
+)
 EXCLUDED_PREFIXES = (".github/", ".ai-sdlc/", "config/", "contracts/", "scripts/")
 PROTECTED_TESTS = (
     "tests/test_conformance.py",
@@ -83,8 +91,11 @@ def assess_and_propose(payload: Any) -> dict[str, Any]:
         data["context"], {"repository", "commit", "coverage", "files"}, "context"
     )
     repo = _text(ctx["repository"], "repository", 140)
-    if repo != "Young-Consultations/slugger" or not REPO.fullmatch(repo):
-        raise ValueError("first increment only supports the Slugger repository")
+    if not REPO.fullmatch(repo):
+        raise ValueError("unsupported repository")
+    if repo not in ("Young-Consultations/slugger", CONSULTING_REPOSITORY):
+        raise ValueError("unsupported repository")
+    consulting = repo == CONSULTING_REPOSITORY
     commit = _text(ctx["commit"], "commit", 40)
     if not SHA.fullmatch(commit):
         raise ValueError("invalid commit")
@@ -120,8 +131,8 @@ def assess_and_propose(payload: Any) -> dict[str, Any]:
     )
     title = _text(req["title"], "title", 120)
     kind = req["kind"]
-    if kind not in ("Feature", "Bug fix"):
-        raise ValueError("only feature and defect requests are supported")
+    if kind not in ("Feature", "Bug fix") or (consulting and kind != "Feature"):
+        raise ValueError("unsupported task kind")
     priority = req["priority"]
     risk = req["declared_risk"]
     if priority not in ("P0", "P1", "P2", "P3") or risk not in (
@@ -136,7 +147,11 @@ def assess_and_propose(payload: Any) -> dict[str, Any]:
     criteria = _list(req["acceptance_criteria"], "acceptance_criteria")
     tests = _list(req["testing_requirements"], "testing_requirements")
     paths = [_path(p) for p in _list(req["affected_paths"], "affected_paths", 10)]
-    if any(not _allowed(path) for path in paths):
+    if consulting:
+        in_scope = all(path in CONSULTING_PATHS for path in paths)
+    else:
+        in_scope = all(_allowed(path) for path in paths)
+    if not in_scope:
         raise ValueError("affected path outside first-increment product scope")
 
     observed = sorted(path for path in paths if path in entries)
@@ -151,7 +166,10 @@ def assess_and_propose(payload: Any) -> dict[str, Any]:
         )
     if coverage == "partial":
         risks.append("Partial inventory cannot establish repository-wide absence.")
-    if not any(path.startswith("tests/product/") for path in paths):
+    if not any(
+        path == CONSULTING_TEST if consulting else path.startswith("tests/product/")
+        for path in paths
+    ):
         risks.append(
             "No affected test path was proposed; reviewer must confirm test coverage."
         )
@@ -173,7 +191,7 @@ def assess_and_propose(payload: Any) -> dict[str, Any]:
         json.dumps(inventory, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     fields = {
-        "Project": "slugger",
+        "Project": "consulting-playbook" if consulting else "slugger",
         "Priority": priority,
         "Executor": "human",
         "Target repository": repo,
@@ -215,8 +233,14 @@ def assess_and_propose(payload: Any) -> dict[str, Any]:
             "coverage": coverage,
             "inventory_sha256": inventory_sha,
             "observed_file_count": len(entries),
-            "observed_documentation_paths": sum(p.startswith("docs/") for p in entries),
-            "observed_test_paths": sum(p.startswith("tests/") for p in entries),
+            "observed_documentation_paths": sum(
+                p.startswith("docs/") or (consulting and p == CONSULTING_README)
+                for p in entries
+            ),
+            "observed_test_paths": sum(
+                p.startswith("tests/") or (consulting and p == CONSULTING_TEST)
+                for p in entries
+            ),
             "observed_in_scope": [{"path": p, "blob": entries[p]} for p in observed],
             "unobserved_in_scope": unobserved,
         },
