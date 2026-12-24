@@ -1,0 +1,46 @@
+{
+  "context": {
+    "repository": "Young-Consultations/slugger",
+    "commit": "ede0e79bcb137c4e5d5c319a046317a1d212a73a",
+    "coverage": "partial",
+    "files": [
+      {
+        "path": "core/README.md",
+        "blob": "f2f82a688770bd5892e0e64877d9b1cb1b2860a2"
+      },
+      {
+        "path": "core/contracts.py",
+        "blob": "98691e06ad929b17beee02df96543dcfa7051eb4"
+      },
+      {
+        "path": "docs/VISION.md",
+        "blob": "1beb983421eb24ad29844d0f40b4a2b5e400545f"
+      },
+      {
+        "path": "tests/README.md",
+        "blob": "ffbf817ed78f5c2bf7912ebef02850d3596c56d5"
+      }
+    ]
+  },
+  "request": {
+    "title": "Add a deterministic product task package formatter",
+    "kind": "Feature",
+    "objective": "Turn a reviewed product task outline into a stable, human-readable proposal.",
+    "problem": "Product experiments lack a standalone proposal format that avoids runtime execution.",
+    "required_behavior": "Produce a deterministic task summary from sanitized input with no side effects.",
+    "acceptance_criteria": [
+      "Same sanitized input has identical output.",
+      "Missing required acceptance criteria is rejected.",
+      "Output remains proposed and does not create an issue."
+    ],
+    "testing_requirements": [
+      "Run focused deterministic and invalid-input fixtures only after authorization."
+    ],
+    "affected_paths": [
+      "product/task_package.py",
+      "tests/product/test_task_package.py"
+    ],
+    "priority": "P2",
+    "declared_risk": "medium"
+  }
+}
