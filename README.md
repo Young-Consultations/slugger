@@ -15,30 +15,43 @@ result.
 
 The issue #135 recovery work is no longer an unpublished candidate. The current
 organization registry binds Slugger to immutable target
-`codex-adapter-v2.3.2` at
-`797f239579bf56fbd5d11d98a1a6b5bad36d98a8`, with passing
-`TC-MVP-CI-001` evidence. Slugger is **disabled** in the current published
-2.4.5 runtime state, and no Slugger REAL execution or Slugger-specific live
-receiver acceptance is claimed. Current target activation is separate mutable
+`codex-adapter-v5.1.2` at
+`ede0e79bcb137c4e5d5c319a046317a1d212a73a`, with passing
+`TC-MVP-CI-001` offline conformance evidence. Slugger is **enabled** in the
+published 5.1.2 runtime state. The live verify-only delivery
+[portfolio task #185](https://github.com/Young-Consultations/portfolio-tasks/issues/185)
+passed validation and tests and returned a receiver-validated source result.
+Separate no-model canary and readiness verification established publication
+readiness for this release. Current target activation remains separate mutable
 control-plane state enforced by the organization router.
 
 The single `.github/workflows/codex-execute.yml` remains the canonical target
-entry point; there is no parallel target adapter. Its exact 2.3.2 workflow/adapter
+entry point; there is no parallel target adapter. Its exact 5.1.2 workflow/adapter
 content and receiver pin are immutable target evidence and are not rewritten by
 this documentation reconciliation. There is currently no supported local CLI,
-manual Codex demo, publication, certification, release, or full-SDLC execution
-path.
+manual Codex demo, direct production publication, certification, release, or
+full-SDLC execution path.
 
 The organization source/control plane is currently published as
-`ai-sdlc-v2.4.5`. Slugger's target-specific compatibility evidence remains:
+`ai-sdlc-v5.1.2`. Slugger's target-specific compatibility evidence remains:
 
 ```text
-target adapter: codex-adapter-v2.3.2
-target commit: 797f239579bf56fbd5d11d98a1a6b5bad36d98a8
+target adapter: codex-adapter-v5.1.2
+target commit: ede0e79bcb137c4e5d5c319a046317a1d212a73a
+control-plane release: ai-sdlc-v5.1.2
+control-plane commit: 218229b9c330af45d4bfe27764d2fe8d624d8f0b
 shared compatibility source: Young-Consultations/.github@e27b8a541afbd27b4be5606a19ffa43637ad312a
 contract: ai-sdlc-contract/v2
 fixture manifest: TC-MVP-CI-001 v2.3.0 (29 scenarios)
 ```
+
+The first separately authorized REAL implementation delivery is
+[portfolio task #186](https://github.com/Young-Consultations/portfolio-tasks/issues/186).
+Its first attempt passed validation and tests, returned a canonical authenticated
+result, and produced [draft PR #122](https://github.com/Young-Consultations/slugger/pull/122).
+This is implementation-to-draft evidence, not human acceptance, merge,
+deployment, or authority for further execution. No retries, reapproval, replay,
+or automatic enablement of other targets are authorized.
 
 Canonical schemas and fixtures remain owned by the organization control plane.
 The byte-identical copies checked in here are offline validation inputs bound to
@@ -84,7 +97,8 @@ contracts, routing, registration, compatibility, or result receiving; human
 review or merge; release, deployment, or production decisions; or sibling
 repository implementation. Automation will end at a draft pull request and a
 canonical result. Local implementation and conformance do not enable the target;
-activation remains an organization control-plane decision.
+activation remains an organization control-plane decision with fail-closed
+behavior and deny-only rollback authority. Human review and merge remain required.
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), and
 [`docs/mvp-merge-governance.md`](docs/mvp-merge-governance.md) before contributing.
