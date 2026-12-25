@@ -2,6 +2,8 @@
 
 import copy
 import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -119,6 +121,135 @@ class TaskPackageTests(unittest.TestCase):
         self.sample["context"]["repository"] = "Young-Consultations/.github"
         with self.assertRaises(ValueError):
             assess_and_propose(self.sample)
+
+    def consulting_sample(self):
+        case = copy.deepcopy(self.sample)
+        case["context"] = {
+            "repository": "Young-Consultations/consulting-playbook",
+            "commit": "47a47a821d80b7081ae66d7030e926b52cd91187",
+            "coverage": "partial",
+            "files": [
+                {
+                    "path": "consulting/workbench/workbench.py",
+                    "blob": "c185fcbad8e48b932c8b8aa3bb971974517c5326",
+                },
+                {
+                    "path": "consulting/workbench/test_workbench.py",
+                    "blob": "648161fdcb68b923b248e240281167d794ee5ed7",
+                },
+                {
+                    "path": "consulting/workbench/README.md",
+                    "blob": "6881b0b57b707ae5cee435eb340a2391a2753634",
+                },
+            ],
+        }
+        case["request"].update(
+            title="Add a concise Workbench intake report",
+            objective="Make intake decisions easier to review.",
+            problem="Operators must inspect the full assessment output.",
+            required_behavior="Print a deterministic sanitized decision summary.",
+            acceptance_criteria=["Summary is deterministic and contains no secrets."],
+            testing_requirements=["Exercise the actual CLI with a sanitized fixture."],
+            affected_paths=[item["path"] for item in case["context"]["files"]],
+        )
+        return case
+
+    def cli(self, case):
+        return subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-S",
+                str(Path(__file__).with_name("task_package.py")),
+            ],
+            input=json.dumps(case).encode(),
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+
+    def test_consulting_cli_proposal_and_determinism(self):
+        case = self.consulting_sample()
+        first = self.cli(case)
+        self.assertEqual(0, first.returncode)
+        self.assertEqual(b"", first.stderr)
+        second = self.cli(case)
+        self.assertEqual(0, second.returncode)
+        self.assertEqual(b"", second.stderr)
+        self.assertEqual(first.stdout, second.stdout)
+        result = json.loads(first.stdout)
+        self.assertEqual("proposed", result["status"])
+        self.assertEqual("none", result["authorization"])
+        self.assertEqual("review-required", result["classification"])
+        issue = result["portfolio_issue"]
+        for heading in (
+            "### Project\nconsulting-playbook",
+            "### Target repository\nYoung-Consultations/consulting-playbook",
+            "### Executor\nhuman",
+            "### Execution mode\nimplement",
+            "### Sensitivity declaration\nreview-required",
+        ):
+            self.assertIn(heading, issue["body"])
+        self.assertEqual(["chatgpt-task"], issue["suggested_labels"])
+
+    def test_consulting_cli_scope_and_partial_coverage(self):
+        case = self.consulting_sample()
+        response = self.cli(case)
+        self.assertEqual(0, response.returncode)
+        result = json.loads(response.stdout)
+        snapshot = result["snapshot"]
+        self.assertEqual(1, snapshot["observed_documentation_paths"])
+        self.assertEqual(1, snapshot["observed_test_paths"])
+        self.assertEqual(
+            sorted(case["context"]["files"], key=lambda item: item["path"]),
+            snapshot["observed_in_scope"],
+        )
+        self.assertEqual([], snapshot["unobserved_in_scope"])
+        self.assertTrue(any("Partial inventory" in risk for risk in result["risks"]))
+        self.assertFalse(
+            any("No affected test path" in risk for risk in result["risks"])
+        )
+        case["context"]["files"].pop()
+        response = self.cli(case)
+        self.assertEqual(0, response.returncode)
+        result = json.loads(response.stdout)
+        self.assertEqual(
+            ["consulting/workbench/README.md"],
+            result["snapshot"]["unobserved_in_scope"],
+        )
+        self.assertTrue(any("Unobserved paths" in risk for risk in result["risks"]))
+
+    def test_consulting_cli_denies_outside_scope(self):
+        cases = []
+        for kind in ("Bug fix", "Automation", "Documentation", "Testing", "Other"):
+            case = self.consulting_sample()
+            case["request"]["kind"] = kind
+            cases.append(case)
+        for path in (
+            "consulting/workbench/other.py",
+            "consulting/README.md",
+            "product/task-package/task_package.py",
+            "config/slugger-runtime-cp311-x64.lock",
+            "scripts/validate_repository.py",
+            ".github/workflows/ci.yml",
+            "consulting/workbench/../README.md",
+        ):
+            case = self.consulting_sample()
+            case["request"]["affected_paths"] = [path]
+            cases.append(case)
+        case = self.consulting_sample()
+        case["context"]["repository"] = "Young-Consultations/.github"
+        cases.append(case)
+        for case in cases:
+            with self.subTest(
+                request=case["request"], repo=case["context"]["repository"]
+            ):
+                response = self.cli(case)
+                self.assertEqual(2, response.returncode)
+                self.assertEqual(b"", response.stdout)
+                self.assertEqual(
+                    b"Invalid or out-of-scope proposal input.\n", response.stderr
+                )
 
 
 if __name__ == "__main__":
