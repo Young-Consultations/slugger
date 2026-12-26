@@ -17,6 +17,12 @@ SHA = re.compile(r"[0-9a-f]{40}")
 SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
 # This first product slice excludes the live adapter and governance/control paths.
 ALLOWED_PREFIXES = ("product/", "docs/product/", "tests/product/")
+# Existing co-located modules; classification only, not a scope expansion.
+PRODUCT_TESTS = (
+    "product/task-package/test_task_package.py",
+    "product/task-package/test_verification_review.py",
+    "product/task-package/test_delivery_intent_review.py",
+)
 CONSULTING_REPOSITORY = "Young-Consultations/consulting-playbook"
 CONSULTING_README = "consulting/workbench/README.md"
 CONSULTING_TEST = "consulting/workbench/test_workbench.py"
@@ -167,7 +173,9 @@ def assess_and_propose(payload: Any) -> dict[str, Any]:
     if coverage == "partial":
         risks.append("Partial inventory cannot establish repository-wide absence.")
     if not any(
-        path == CONSULTING_TEST if consulting else path.startswith("tests/product/")
+        path == CONSULTING_TEST
+        if consulting
+        else path.startswith("tests/product/") or path in PRODUCT_TESTS
         for path in paths
     ):
         risks.append(
@@ -238,7 +246,9 @@ def assess_and_propose(payload: Any) -> dict[str, Any]:
                 for p in entries
             ),
             "observed_test_paths": sum(
-                p.startswith("tests/") or (consulting and p == CONSULTING_TEST)
+                p.startswith("tests/")
+                or (consulting and p == CONSULTING_TEST)
+                or (not consulting and p in PRODUCT_TESTS)
                 for p in entries
             ),
             "observed_in_scope": [{"path": p, "blob": entries[p]} for p in observed],

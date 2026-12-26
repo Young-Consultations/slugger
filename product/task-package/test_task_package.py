@@ -168,6 +168,56 @@ class TaskPackageTests(unittest.TestCase):
             check=False,
         )
 
+    def test_colocated_test_paths(self):
+        case = copy.deepcopy(self.sample)
+        source = "product/task-package/task_package.py"
+        tests = [
+            "product/task-package/test_task_package.py",
+            "product/task-package/test_verification_review.py",
+            "product/task-package/test_delivery_intent_review.py",
+        ]
+        case["context"]["files"] = [
+            {"path": path, "blob": "a" * 40}
+            for path in [source, *tests, "product/task-package/README.md"]
+        ]
+        case["request"]["affected_paths"] = [source, tests[0]]
+        response = self.cli(case)
+        self.assertEqual(0, response.returncode)
+        self.assertEqual(b"", response.stderr)
+        result = json.loads(response.stdout)
+        self.assertEqual(3, result["snapshot"]["observed_test_paths"])
+        self.assertEqual(2, len(result["snapshot"]["observed_in_scope"]))
+        self.assertEqual([], result["snapshot"]["unobserved_in_scope"])
+        self.assertTrue(any("Partial inventory" in risk for risk in result["risks"]))
+        self.assertTrue(
+            any("not independently authenticated" in r for r in result["risks"])
+        )
+        self.assertFalse(any("No affected test path" in r for r in result["risks"]))
+        self.assertEqual("none", result["authorization"])
+        self.assertEqual("proposed", result["status"])
+        self.assertEqual("review-required", result["classification"])
+        self.assertIn("### Executor\nhuman", result["portfolio_issue"]["body"])
+        self.assertEqual(
+            ["chatgpt-task"], result["portfolio_issue"]["suggested_labels"]
+        )
+
+        case["request"]["affected_paths"] = [source]
+        response = self.cli(case)
+        self.assertEqual(0, response.returncode)
+        no_test = json.loads(response.stdout)
+        self.assertEqual(3, no_test["snapshot"]["observed_test_paths"])
+        self.assertTrue(any("No affected test path" in r for r in no_test["risks"]))
+
+    def test_legacy_test_path_classification(self):
+        case = copy.deepcopy(self.sample)
+        result = assess_and_propose(case)
+        self.assertEqual(1, result["snapshot"]["observed_test_paths"])
+        self.assertFalse(any("No affected test path" in r for r in result["risks"]))
+        case["request"]["affected_paths"] = ["product/task_package.py"]
+        result = assess_and_propose(case)
+        self.assertEqual(1, result["snapshot"]["observed_test_paths"])
+        self.assertTrue(any("No affected test path" in r for r in result["risks"]))
+
     def test_consulting_cli_proposal_and_determinism(self):
         case = self.consulting_sample()
         first = self.cli(case)
