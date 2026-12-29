@@ -1,4 +1,5 @@
 """SG-001.2a: independent, experimental mock-only static-web intake."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -78,15 +79,19 @@ def _allowed_path(path: object) -> bool:
     if any(not SEGMENT.fullmatch(part) for part in parts):
         return False
     if any(
-        SECRET_COMPONENT.search(part) or part.casefold().startswith(
-            ("id_rsa", "id_dsa", "id_ed25519", "id_ecdsa")
-        )
+        SECRET_COMPONENT.search(part)
+        or part.casefold().startswith(("id_rsa", "id_dsa", "id_ed25519", "id_ecdsa"))
         for part in parts
     ):
         return False
-    return path in REQUIRED or path in OPTIONAL or (
-        len(parts) >= 2 and parts[0] == "assets"
-        and parts[-1].endswith(ASSET_SUFFIXES)
+    return (
+        path in REQUIRED
+        or path in OPTIONAL
+        or (
+            len(parts) >= 2
+            and parts[0] == "assets"
+            and parts[-1].endswith(ASSET_SUFFIXES)
+        )
     )
 
 
@@ -127,7 +132,9 @@ def _validate(candidate: object) -> Result:
     if errors:
         return Result("INVALID_CANDIDATE", 1, tuple(sorted(errors)))
     inventory = tuple(
-        InventoryEntry(path, len(candidate[path]), hashlib.sha256(candidate[path]).hexdigest())
+        InventoryEntry(
+            path, len(candidate[path]), hashlib.sha256(candidate[path]).hexdigest()
+        )
         for path in sorted(candidate)
     )
     return Result(PASS_CLASSIFICATION, 1, inventory=inventory)
