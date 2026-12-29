@@ -1,0 +1,13 @@
+{
+  "schema": "slugger-experiments/v1",
+  "experiments": {
+    "sg001-desert-rover-v01": {
+      "handler": "static-web-v1",
+      "tag": "sg001-experiment-v0.1",
+      "run_number": 1,
+      "prompt_name": "desert_rover_prompt.txt",
+      "prompt_sha256": "f6879cbf10feff5d3b0a1a5121549ea9596a0f55630283887c18d4819a2139b7",
+      "bridge_sha256": "9ae7a7977b6bc3d2cc1025299ec7848e6b683bca201aed11f5ca30792f62a800"
+    }
+  }
+}
