@@ -1,0 +1,9 @@
+# SG-001 experimental web intake
+
+Independent correction following failed original Portfolio #193. This three-file example is separate from active Slugger entry points and is not a real provider, game generator, UI, release, or deployment capability. It accepts an original project idea and an explicitly injected inert fake provider, renders a deterministic JSON instruction with the idea, validates the returned plain dict of bytes, and returns exact relative path, size and SHA-256 inventory. It does not read or write files, execute commands/JavaScript, call network/model, or publish.
+
+Required: index.html, app.js, styles.css, README.md. Optional: manifest.json, service-worker.js, ASCII-safe text paths under assets/ (txt, md, css, js, html, json). Names preserve case, reject case-insensitive duplicates and file/directory conflicts, hidden/unsafe/secret-like names. Limits: 32 files, 128 KiB per file, 512 KiB aggregate; 2,000 UTF-8 idea bytes, 80-character lowercase kebab project name, 250-character path. Any supplied mapping error returns no inventory. Exception diagnostics fixed; no raw candidate content or provider errors echoed. The caller is responsible for installing an inert fake; this function cannot sandbox arbitrary Python callables.
+
+Run only in the authorized isolated Pi qualification: from this directory, `python3 -B -S -m unittest -v test_web_generation`. Candidate-owned tests supplement but do not substitute for independently reviewed criteria and exact immutable path validation. The PASS classification is explicitly mock-only and does not prove JavaScript is safe, executes, meets requested game behavior, can be published, or is an iPhone game.
+
+Source reconstruction decision: failed original run log had code excerpts but no surviving candidate commit; independent reimplementation from task specification, using the original interface and lessons as design evidence, not byte-exact recovery. No retry.
