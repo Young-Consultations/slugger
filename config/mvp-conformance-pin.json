@@ -4,7 +4,7 @@
   "compatibility_sha": "e27b8a541afbd27b4be5606a19ffa43637ad312a",
   "fixture_set": "TC-MVP-CI-001",
   "fixture_version": "2.3.0",
-  "adapter_revision": "sha256:42e84bd58b696763b2b2e53e75a053df0b09bc03b0511373783b8ee154ff8323",
+  "adapter_revision": "sha256:401b3e61c8bf52096720cd15a416acfdfb86d57465d5b41d0cd08fa9241a9074",
   "compatibility_files": {
     "contracts/task-contract.schema.json": "d95673363eb7f825eb64b73ddb0468c787078ce4",
     "contracts/execution-input.schema.json": "b2b16cfda619c82d73a5e78ae34566feb6b83224",
@@ -35,7 +35,7 @@
     "scripts/validate_repository.py": "f75ae2738cd2a78c1dec28aa4c3fa9f3a75e2562",
     "scripts/verify_slugger_wheelhouse.py": "307c76b1f81c4a5ee4379db5ff306c9c527a59f2",
     "tests/test_mvp_container_runner.py": "45e97e7f0bd1afb4d0f3c82df5250562f82521ec",
-    "tests/test_next_mvp_convergence.py": "4836f0fdf233a52ec0cca351a0c56e0658624b9d",
+    "tests/test_next_mvp_convergence.py": "3c3f858daeed6691173b76e3d0f9a53003e66231",
     "tests/test_workflow_contract.py": "0b987a0d764f39b362bd2178c0e5105fe3beabe6",
     ".github/workflows/slugger-experiment.yml": "4ce6a6f66ecf0a1a77a5def46dc8c8cd4e1ea2ea",
     "scripts/slugger_experiment.py": "5a764ddb0736ff6321884b87b83428785e31e389"
