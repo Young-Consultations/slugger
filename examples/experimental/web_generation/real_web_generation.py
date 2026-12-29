@@ -1,0 +1,225 @@
+"""SG-001.3 source-only experimental one-call bridge. No model call by default.
+Run from an exact staged package on the Pi only after separate owner approval.
+No candidate execution, publication, retry or fallback. Uses existing Slugger
+OpenAIProvider authentication/configuration; narrower current API transport
+because OpenAIProvider.complete forwards legacy max_tokens and drops usage.
+"""
+
+import argparse
+import dataclasses
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+import requests
+from models.provider import ProviderConfig, ProviderType
+from providers.openai_provider import OpenAIProvider
+from web_generation import PASS_CLASSIFICATION, _validate
+
+MODEL = "gpt-6-luna"
+MAX_COMPLETION_TOKENS = 16000
+MAX_PROMPT_BYTES = 8192
+MAX_RESPONSE_BYTES = 512 * 1024
+OUTPUT_NAMES = frozenset(("index.html", "styles.css", "app.js", "README.md"))
+SECRET = re.compile(
+    r"(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})"
+)
+
+
+class Rejected(ValueError):
+    pass
+
+
+def unique_object(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise Rejected("duplicate_json_key")
+        out[key] = value
+    return out
+
+
+def candidate_from_text(text):
+    if type(text) is not str or len(text.encode("utf-8")) > MAX_RESPONSE_BYTES:
+        raise Rejected("invalid_response_text")
+    data = json.loads(text, object_pairs_hook=unique_object)
+    if type(data) is not dict or set(data) != OUTPUT_NAMES:
+        raise Rejected("exact_output_paths")
+    if any(type(x) is not str or SECRET.search(x) for x in data.values()):
+        raise Rejected("invalid_text_or_secret")
+    files = {name: value.encode("utf-8") for name, value in data.items()}
+    # Reuse the qualified structural validator only. Never call the mock
+    # generator with a real provider or report its mock classification.
+    checked = _validate(files)
+    if checked.classification != PASS_CLASSIFICATION:
+        raise Rejected("candidate_structure")
+    return files, [dataclasses.asdict(i) for i in checked.inventory]
+
+
+class ExperimentalWebProvider(OpenAIProvider):
+    """Single text-only request; no tools, redirects or automatic retries."""
+
+    def generate_web_once(self, prompt):
+        if (
+            not self.is_available()
+            or not 0 < len(prompt.encode("utf-8")) <= MAX_PROMPT_BYTES
+        ):
+            raise Rejected("provider_or_prompt_unavailable")
+        if self.config.model != MODEL or self._base_url != "https://api.openai.com/v1":
+            raise Rejected("provider_identity")
+        payload = {
+            "model": MODEL,
+            "messages": [{"role": "user", "content": prompt}],
+            "n": 1,
+            "max_completion_tokens": MAX_COMPLETION_TOKENS,
+            "reasoning_effort": "low",
+            "response_format": {"type": "json_object"},
+            "service_tier": "default",
+        }
+        # No ambient proxies/auth, no redirects, bounded response size.
+        chunks = bytearray()
+        with requests.Session() as session:
+            session.trust_env = False
+            with session.post(
+                self._base_url + "/chat/completions",
+                headers=self._auth_headers(),
+                json=payload,
+                timeout=(10, 75),
+                stream=True,
+                allow_redirects=False,
+            ) as response:
+                if response.status_code != 200:
+                    raise Rejected("provider_http_status")
+                for chunk in response.iter_content(8192):
+                    chunks.extend(chunk)
+                    if len(chunks) > MAX_RESPONSE_BYTES:
+                        raise Rejected("response_size")
+        data = json.loads(chunks.decode("utf-8"), object_pairs_hook=unique_object)
+        choices = data.get("choices")
+        model = data.get("model", "")
+        if (
+            type(model) is not str
+            or not (model == MODEL or model.startswith(MODEL + "-"))
+            or type(choices) is not list
+            or len(choices) != 1
+            or choices[0].get("finish_reason") != "stop"
+        ):
+            raise Rejected("incomplete_or_unidentified_completion")
+        usage = data.get("usage", {})
+        counts = {k: usage.get(k) for k in ("prompt_tokens", "completion_tokens")}
+        if (
+            any(type(v) is not int or v < 0 for v in counts.values())
+            or counts["prompt_tokens"] > 10000
+            or counts["completion_tokens"] > MAX_COMPLETION_TOKENS
+        ):
+            raise Rejected("usage_unverified_or_out_of_bound")
+        message = choices[0].get("message", {})
+        if message.get("refusal") or message.get("tool_calls"):
+            raise Rejected("provider_refusal_or_tool_call")
+        files, inventory = candidate_from_text(message.get("content"))
+        return files, inventory, model, counts
+
+
+def selftest():
+    valid = {n: "fixture\n" for n in OUTPUT_NAMES}
+    files, inventory = candidate_from_text(json.dumps(valid))
+    assert set(files) == OUTPUT_NAMES and len(inventory) == 4
+    bad = [
+        "{}",
+        '{"index.html":"x","index.html":"y"}',
+        json.dumps(dict(valid, **{"service-worker.js": "fixture"})),
+        json.dumps({**valid, "app.js": ""}),
+        json.dumps({**valid, "app.js": "x" * (128 * 1024 + 1)}),
+        json.dumps({**valid, "app.js": 42}),
+        json.dumps({**valid, "app.js": "sk-" + "X" * 20}),
+        "not json",
+    ]
+    for value in bad:
+        try:
+            candidate_from_text(value)
+        except (Rejected, ValueError):
+            continue
+        raise AssertionError("negative accepted")
+    print("SG001_3_STRUCTURAL_SELFTEST_PASS cases=9 provider_calls=0")
+
+
+def execute(prompt_path, output):
+    prompt = prompt_path.read_text(encoding="utf-8")
+    if not 0 < len(prompt.encode("utf-8")) <= MAX_PROMPT_BYTES:
+        raise Rejected("prompt_size")
+    provider = ExperimentalWebProvider(
+        ProviderConfig(
+            name="sg001-3-experimental",
+            provider_type=ProviderType.OPENAI,
+            model=MODEL,
+            timeout_seconds=75,
+        )
+    )
+    if not provider.is_available():
+        raise Rejected("existing_provider_credential_missing")
+    # Exact path fixed; existence consumes only this real-generation attempt.
+    if output.exists():
+        raise Rejected("output_exists")
+    marker = Path.home() / ".sg001-3-real-generation-v1-spent"
+    marker.mkdir(mode=0o700)  # atomic; no retry on timeout or ambiguous outcome
+    output.mkdir(mode=0o700)
+    files, inventory, model, usage = provider.generate_web_once(prompt)
+    for name in sorted(files):
+        with (output / name).open("xb") as handle:
+            handle.write(files[name])
+    receipt = {
+        "disposition": "REAL_CANDIDATE_STRUCTURALLY_VALIDATED_REVIEW_REQUIRED",
+        "game_acceptance": "NOT_ESTABLISHED",
+        "authority": "none",
+        "provider": "openai",
+        "requested_model": MODEL,
+        "reported_model": model,
+        "provider_calls": 1,
+        "usage": usage,
+        "max_completion_tokens": MAX_COMPLETION_TOKENS,
+        "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+        "inventory": inventory,
+        "candidate_execution": "NOT_RUN",
+    }
+    raw = json.dumps(receipt, sort_keys=True, indent=2) + "\n"
+    with (output / "qualification.json").open("x", encoding="utf-8") as handle:
+        handle.write(raw)
+    print("SG001_3_REAL_CANDIDATE_REVIEW_REQUIRED", raw)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--selftest", action="store_true")
+    modes.add_argument("--execute", action="store_true")
+    parser.add_argument("--prompt", type=Path)
+    args = parser.parse_args()
+    if args.selftest:
+        selftest()
+        return 0
+    if args.prompt is None:
+        raise Rejected("prompt_required")
+    execute(args.prompt, Path.home() / "sg001-3-desert-rover-candidate-v1")
+    return 0
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        sys.exit(main())
+    except (
+        Rejected,
+        OSError,
+        UnicodeError,
+        ValueError,
+        requests.RequestException,
+        TypeError,
+        AttributeError,
+        KeyError,
+    ):
+        # Never display provider text, secrets, response payloads or exception internals.
+        print("SG001_3_HOLD no_retry no_publication")
+        sys.exit(2)

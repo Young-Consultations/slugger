@@ -1,0 +1,114 @@
+# Slugger product gateway; protected, manually approved, registered experiments only.
+name: Slugger registered capability experiment
+on:
+  workflow_dispatch:
+    inputs:
+      experiment_id:
+        description: Exact registered experiment identity
+        required: true
+        type: string
+      approved_sha:
+        description: Owner-reviewed exact tag commit SHA
+        required: true
+        type: string
+      recipient_cert_b64:
+        description: Base64 encoded PUBLIC Pi recipient certificate only
+        required: true
+        type: string
+      recipient_cert_sha256:
+        description: SHA256 of exact PEM bytes (owner-reviewed)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: slugger-experiment-one-shot
+  cancel-in-progress: false
+jobs:
+  generate:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' &&
+      github.ref_type == 'tag' &&
+      github.actor == 'mightyjoe909' &&
+      github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: slugger-codex-production
+    env:
+      EXPERIMENT_ID: ${{ inputs.experiment_id }}
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - name: Verify approved ref, exact source and public recipient
+        env:
+          RECIPIENT_CERT_B64: ${{ inputs.recipient_cert_b64 }}
+          RECIPIENT_CERT_SHA256: ${{ inputs.recipient_cert_sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+             "$GITHUB_ACTOR" == mightyjoe909 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ &&
+             "$GITHUB_SHA" == "$APPROVED_SHA" &&
+             "$(git rev-parse HEAD)" == "$APPROVED_SHA" ]]
+          [[ "$RECIPIENT_CERT_SHA256" =~ ^[0-9a-f]{64}$ &&
+             -n "$RECIPIENT_CERT_B64" &&
+             "${#RECIPIENT_CERT_B64}" -le 8192 ]]
+          [[ "$RECIPIENT_CERT_B64" =~ ^[A-Za-z0-9+/=]+$ ]]
+          mkdir -m 700 "$RUNNER_TEMP/slugger-experiment" "$RUNNER_TEMP/slugger-experiment/home"
+          printf '%s' "$RECIPIENT_CERT_B64" | base64 -d > "$RUNNER_TEMP/slugger-experiment/recipient.pem"
+          printf '%s  %s\n' "$RECIPIENT_CERT_SHA256" "$RUNNER_TEMP/slugger-experiment/recipient.pem" | sha256sum -c -
+          openssl x509 -in "$RUNNER_TEMP/slugger-experiment/recipient.pem" -noout -checkend 600
+          # No acquisition of mutable packages in the credential-bearing job.
+          # System Python dependency/import availability is explicitly unqualified.
+          unset OPENAI_API_KEY CODEX_API_KEY
+          export PYTHONNOUSERSITE=1 PYTHONPATH="$GITHUB_WORKSPACE"
+          export HOME="$RUNNER_TEMP/slugger-experiment/home"
+          timeout -k 5s 30s /usr/bin/python3 -B scripts/slugger_experiment.py preflight
+          # Confirm the recipient and runner support the exact encryption mode before calling.
+          printf 'inert handoff test\n' > "$RUNNER_TEMP/slugger-experiment/fixture"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$RUNNER_TEMP/slugger-experiment/fixture" -out "$RUNNER_TEMP/slugger-experiment/fixture.cms" \
+            "$RUNNER_TEMP/slugger-experiment/recipient.pem"
+          rm -- "$RUNNER_TEMP/slugger-experiment/fixture" "$RUNNER_TEMP/slugger-experiment/fixture.cms"
+      - name: One reviewed provider call
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export HOME="$RUNNER_TEMP/slugger-experiment/home"
+          export PYTHONNOUSERSITE=1 PYTHONPATH="$GITHUB_WORKSPACE"
+          timeout -k 5s 135s /usr/bin/python3 -B scripts/slugger_experiment.py execute
+      - name: Encrypt candidate for Pi review (no plaintext upload)
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/slugger-experiment"
+          export HOME="$work/home"
+          export PYTHONNOUSERSITE=1 PYTHONPATH="$GITHUB_WORKSPACE"
+          timeout -k 5s 20s /usr/bin/python3 -B scripts/slugger_experiment.py package
+          [[ "$(stat -c %s "$work/candidate.tar")" -le 600000 ]]
+          mkdir -m 700 "$work/upload"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$work/candidate.tar" -out "$work/upload/candidate.cms" \
+            "$work/recipient.pem"
+          sha256sum "$work/upload/candidate.cms"
+          rm -- "$work/candidate.tar"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: slugger-experiment-encrypted-candidate
+          path: ${{ runner.temp }}/slugger-experiment/upload/candidate.cms
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
+      - name: Remove temporary experiment files
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/slugger-experiment"

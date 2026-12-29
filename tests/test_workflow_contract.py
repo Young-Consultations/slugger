@@ -1,17 +1,25 @@
 """Workflow, credential-boundary, and single-path security regressions."""
 
+import copy
+import json
 import re
 from pathlib import Path
 
+import pytest
+
+from scripts.slugger_experiment import Rejected, admit, package_candidate, verify_source
+
 WORKFLOWS = Path(".github/workflows")
 TARGET = WORKFLOWS / "codex-execute.yml"
+EXPERIMENT = WORKFLOWS / "slugger-experiment.yml"
 
 
 def test_exactly_one_executor_and_expected_workflows() -> None:
-    assert tuple(sorted(WORKFLOWS.glob("*.yml"))) == (
+    assert tuple(sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])) == (
         WORKFLOWS / "ci.yml",
         TARGET,
         WORKFLOWS / "publication-canary.yml",
+        EXPERIMENT,
     )
     for obsolete in (
         Path("mvp/target_adapter"),
@@ -86,3 +94,135 @@ def test_normal_ci_has_no_codex_or_publication_effect() -> None:
         assert forbidden not in text
     assert "python scripts/run_tc_mvp_ci_001.py" in text
     assert "git diff --exit-code -- .ai-sdlc/conformance/tc-mvp-ci-001.json" in text
+
+
+def test_experiment_gateway_is_manual_only_with_one_secret_mapping() -> None:
+    text = EXPERIMENT.read_text(encoding="utf-8")
+    trigger = text.split("on:", 1)[1].split("permissions:", 1)[0]
+    assert re.findall(r"^  ([a-z_]+):", trigger, re.MULTILINE) == ["workflow_dispatch"]
+    assert "permissions:\n  contents: read\n" in text
+    assert "environment: slugger-codex-production" in text
+    assert "github.ref_type == 'tag'" in text
+    assert "github.run_attempt == 1" in text
+    assert "github.actor == 'mightyjoe909'" in text
+    assert "persist-credentials: false" in text
+    assert "${{ secrets.OPENAI_API_KEY }}" in text
+    assert text.count("${{ secrets.") == 1
+    assert "TARGET_PUBLICATION_TOKEN" not in text
+    assert "secrets: inherit" not in text
+    assert "codex-result-receiver" not in text
+    assert "gh pr " not in text
+    assert "git push" not in text
+    assert "scripts/slugger_experiment.py preflight" in text
+    assert "scripts/slugger_experiment.py execute" in text
+    assert "scripts/slugger_experiment.py package" in text
+    assert "candidate.cms" in text
+    refs = re.findall(r"uses:\s+\S+@(\S+)", text)
+    assert len(refs) == 2 and all(re.fullmatch(r"[0-9a-f]{40}", ref) for ref in refs)
+
+
+def experiment_fixture():
+    registry = json.loads(Path("config/slugger-experiments.json").read_text())
+    env = {
+        "EXPERIMENT_ID": "sg001-desert-rover-v01",
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_ACTOR": "mightyjoe909",
+        "GITHUB_REF": "refs/tags/sg001-experiment-v0.1",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_RUN_NUMBER": "1",
+        "GITHUB_SHA": "a" * 40,
+        "APPROVED_SHA": "a" * 40,
+    }
+    return registry, env
+
+
+def test_registered_experiment_admission_and_exact_source():
+    registry, env = experiment_fixture()
+    entry = admit(registry, env)
+    assert entry["handler"] == "static-web-v1"
+    assert verify_source(Path.cwd().resolve(), entry).name == "desert_rover_prompt.txt"
+
+
+def test_second_registration_reuses_same_gateway():
+    registry, env = experiment_fixture()
+    next_entry = copy.deepcopy(registry["experiments"][env["EXPERIMENT_ID"]])
+    next_entry.update(tag="slugger-experiment-example", run_number=2)
+    registry["experiments"]["example-v01"] = next_entry
+    env.update(
+        EXPERIMENT_ID="example-v01",
+        GITHUB_REF="refs/tags/slugger-experiment-example",
+        GITHUB_RUN_NUMBER="2",
+    )
+    assert admit(registry, env) == next_entry
+
+
+@pytest.mark.parametrize(
+    ("key", "bad"),
+    [
+        ("GITHUB_EVENT_NAME", "push"),
+        ("GITHUB_ACTOR", "other"),
+        ("GITHUB_REF", "refs/heads/main"),
+        ("GITHUB_REF", "refs/tags/codex-adapter-v5.1.2"),
+        ("GITHUB_RUN_ATTEMPT", "2"),
+        ("GITHUB_RUN_NUMBER", "2"),
+        ("GITHUB_SHA", "b" * 40),
+        ("APPROVED_SHA", "not-a-sha"),
+        ("EXPERIMENT_ID", "unregistered"),
+    ],
+)
+def test_experiment_rejects_unbound_execution(key, bad):
+    registry, env = experiment_fixture()
+    env[key] = bad
+    with pytest.raises(Rejected):
+        admit(registry, env)
+
+
+@pytest.mark.parametrize(
+    ("key", "bad"),
+    [
+        ("handler", "shell"),
+        ("prompt_name", "../../untrusted.txt"),
+        ("prompt_name", "/tmp/rogue_prompt.txt"),
+        ("prompt_sha256", "not-a-digest"),
+        ("run_number", True),
+    ],
+)
+def test_experiment_rejects_unsafe_registration(key, bad):
+    registry, env = experiment_fixture()
+    registry["experiments"][env["EXPERIMENT_ID"]][key] = bad
+    with pytest.raises(Rejected):
+        admit(registry, env)
+
+
+def test_experiment_rejects_duplicate_binding():
+    registry, env = experiment_fixture()
+    registry["experiments"]["duplicate"] = registry["experiments"][
+        env["EXPERIMENT_ID"]
+    ].copy()
+    with pytest.raises(Rejected):
+        admit(registry, env)
+
+
+def test_experiment_rejects_prompt_digest_mismatch():
+    registry, env = experiment_fixture()
+    registry["experiments"][env["EXPERIMENT_ID"]]["prompt_sha256"] = "b" * 64
+    with pytest.raises(Rejected):
+        verify_source(Path.cwd().resolve(), admit(registry, env))
+
+
+def test_experiment_package_exact_members(tmp_path):
+    import tarfile
+
+    home = tmp_path / "home"
+    candidate = home / "sg001-3-desert-rover-candidate-v1"
+    candidate.mkdir(parents=True)
+    expected = {"index.html", "styles.css", "app.js", "README.md", "qualification.json"}
+    for name in expected:
+        (candidate / name).write_text("inert fixture", encoding="utf-8")
+    package_candidate(tmp_path, home)
+    with tarfile.open(tmp_path / "candidate.tar") as archive:
+        assert {member.name for member in archive.getmembers()} == expected
+        assert all(member.isfile() for member in archive.getmembers())
+    (candidate / "unapproved.txt").write_text("inert fixture")
+    with pytest.raises(Rejected):
+        package_candidate(tmp_path, home)

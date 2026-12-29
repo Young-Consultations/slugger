@@ -15,11 +15,12 @@ def workflow():
     return value
 
 
-def test_only_ci_executor_and_publication_canary_remain():
-    assert {p.name for p in WORKFLOWS.glob("*.yml")} == {
+def test_only_canonical_and_experiment_workflows_remain():
+    assert {p.name for p in WORKFLOWS.iterdir() if p.suffix in {".yml", ".yaml"}} == {
         "ci.yml",
         "codex-execute.yml",
         "publication-canary.yml",
+        "slugger-experiment.yml",
     }
 
 
