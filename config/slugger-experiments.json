@@ -7,7 +7,17 @@
       "run_number": 1,
       "prompt_name": "desert_rover_prompt.txt",
       "prompt_sha256": "f6879cbf10feff5d3b0a1a5121549ea9596a0f55630283887c18d4819a2139b7",
-      "bridge_sha256": "9ae7a7977b6bc3d2cc1025299ec7848e6b683bca201aed11f5ca30792f62a800"
+      "bridge_sha256": "c9a3c90fdf2685f4b7d52e5388bbdd24ca8d09144c8f135c7c1727fc40e67d62"
+    },
+    "sg001-desert-rover-v02": {
+      "handler": "static-web-maintenance-v1",
+      "tag": "sg001-experiment-v0.2",
+      "run_number": 2,
+      "prompt_name": "desert_rover_v02_prompt.txt",
+      "prompt_sha256": "2d16927c632a4c56ce5811a86c2ac75261f3c1858454211ae7a4c927f06e6a49",
+      "bridge_sha256": "c9a3c90fdf2685f4b7d52e5388bbdd24ca8d09144c8f135c7c1727fc40e67d62",
+      "prompt_bytes": 21892,
+      "baseline_sha": "9f8b51aded3a88a2504a2b9abd8e44771fb8a16d"
     }
   }
 }

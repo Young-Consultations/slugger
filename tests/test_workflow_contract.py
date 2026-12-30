@@ -1,13 +1,25 @@
 """Workflow, credential-boundary, and single-path security regressions."""
 
+import base64
 import copy
+import hashlib
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from scripts.slugger_experiment import Rejected, admit, package_candidate, verify_source
+from scripts.slugger_experiment import (
+    MAINTENANCE_HANDLER,
+    PROTECTED_PROMPT_ENV,
+    Rejected,
+    admit,
+    execute_registered,
+    package_candidate,
+    protected_prompt,
+    verify_source,
+)
 
 WORKFLOWS = Path(".github/workflows")
 TARGET = WORKFLOWS / "codex-execute.yml"
@@ -96,7 +108,7 @@ def test_normal_ci_has_no_codex_or_publication_effect() -> None:
     assert "git diff --exit-code -- .ai-sdlc/conformance/tc-mvp-ci-001.json" in text
 
 
-def test_experiment_gateway_is_manual_only_with_one_secret_mapping() -> None:
+def test_experiment_gateway_is_manual_only_with_scoped_secret_mappings() -> None:
     text = EXPERIMENT.read_text(encoding="utf-8")
     trigger = text.split("on:", 1)[1].split("permissions:", 1)[0]
     assert re.findall(r"^  ([a-z_]+):", trigger, re.MULTILINE) == ["workflow_dispatch"]
@@ -107,7 +119,13 @@ def test_experiment_gateway_is_manual_only_with_one_secret_mapping() -> None:
     assert "github.actor == 'mightyjoe909'" in text
     assert "persist-credentials: false" in text
     assert "${{ secrets.OPENAI_API_KEY }}" in text
-    assert text.count("${{ secrets.") == 1
+    assert text.count("${{ secrets.") == 2
+    assert text.count("${{ secrets.SLUGGER_EXPERIMENT_PROMPT_B64 }}") == 1
+    first, rest = text.split("- name: One reviewed provider call", 1)
+    provider, last = rest.split("- name: Encrypt candidate for Pi review", 1)
+    for secret in ("OPENAI_API_KEY", PROTECTED_PROMPT_ENV):
+        assert "${{ secrets." + secret + " }}" in provider
+        assert "${{ secrets." + secret + " }}" not in first + last
     assert "TARGET_PUBLICATION_TOKEN" not in text
     assert "secrets: inherit" not in text
     assert "codex-result-receiver" not in text
@@ -146,12 +164,12 @@ def test_registered_experiment_admission_and_exact_source():
 def test_second_registration_reuses_same_gateway():
     registry, env = experiment_fixture()
     next_entry = copy.deepcopy(registry["experiments"][env["EXPERIMENT_ID"]])
-    next_entry.update(tag="slugger-experiment-example", run_number=2)
+    next_entry.update(tag="slugger-experiment-example", run_number=3)
     registry["experiments"]["example-v01"] = next_entry
     env.update(
         EXPERIMENT_ID="example-v01",
         GITHUB_REF="refs/tags/slugger-experiment-example",
-        GITHUB_RUN_NUMBER="2",
+        GITHUB_RUN_NUMBER="3",
     )
     assert admit(registry, env) == next_entry
 
@@ -226,3 +244,110 @@ def test_experiment_package_exact_members(tmp_path):
     (candidate / "unapproved.txt").write_text("inert fixture")
     with pytest.raises(Rejected):
         package_candidate(tmp_path, home)
+
+
+def maintenance_fixture():
+    registry, env = experiment_fixture()
+    env.update(
+        EXPERIMENT_ID="sg001-desert-rover-v02",
+        GITHUB_REF="refs/tags/sg001-experiment-v0.2",
+        GITHUB_RUN_NUMBER="2",
+    )
+    return registry, env
+
+
+def test_maintenance_registration_and_exact_source():
+    registry, env = maintenance_fixture()
+    entry = admit(registry, env)
+    assert entry["handler"] == MAINTENANCE_HANDLER
+    assert entry["baseline_sha"] == "9f8b51aded3a88a2504a2b9abd8e44771fb8a16d"
+    assert entry["prompt_bytes"] == 21892
+    assert (
+        entry["prompt_sha256"]
+        == "2d16927c632a4c56ce5811a86c2ac75261f3c1858454211ae7a4c927f06e6a49"
+    )
+    assert verify_source(Path.cwd().resolve(), entry) is None
+
+
+def private_fixture(raw=b"private deterministic fixture"):
+    registry, env = maintenance_fixture()
+    entry = dict(admit(registry, env))
+    entry.update(prompt_bytes=len(raw), prompt_sha256=hashlib.sha256(raw).hexdigest())
+    env = {
+        "OPENAI_API_KEY": "inert-test-key",
+        PROTECTED_PROMPT_ENV: base64.b64encode(raw).decode("ascii"),
+    }
+    return entry, env, raw
+
+
+@pytest.mark.parametrize(
+    "key,bad",
+    [
+        ("prompt_bytes", True),
+        ("prompt_bytes", 0),
+        ("prompt_bytes", 32769),
+        ("baseline_sha", "not-a-sha"),
+        ("handler", "shell"),
+    ],
+)
+def test_maintenance_invalid_registration(key, bad):
+    registry, env = maintenance_fixture()
+    registry["experiments"][env["EXPERIMENT_ID"]][key] = bad
+    with pytest.raises(Rejected):
+        admit(registry, env)
+
+
+def test_private_prompt_valid_and_rejected():
+    entry, env, raw = private_fixture()
+    assert protected_prompt(entry, env) == raw
+    for bad in ("", "not base64", "abc", "Zg==\n", "Zh==", "A" * 43693):
+        with pytest.raises(ValueError):
+            protected_prompt(entry, {PROTECTED_PROMPT_ENV: bad})
+    for modified in (
+        dict(entry, prompt_bytes=len(raw) + 1),
+        dict(entry, prompt_sha256="0" * 64),
+        dict(entry, handler="static-web-v1"),
+    ):
+        with pytest.raises(Rejected):
+            protected_prompt(modified, env)
+    with pytest.raises(ValueError):
+        wrong_entry, wrong_env, _ = private_fixture(b"\xff")
+        protected_prompt(wrong_entry, wrong_env)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_maintenance_secret_removed_from_child_and_cleaned(tmp_path, monkeypatch, fail):
+    entry, env, raw = private_fixture()
+    calls = []
+
+    def fake_run(args, *, check, timeout, env):
+        calls.append(args)
+        assert check is True and timeout == 120
+        assert PROTECTED_PROMPT_ENV not in env
+        assert "--protected-maintenance" in args
+        assert raw.decode("ascii") not in " ".join(args)
+        assert (tmp_path / "protected-prompt.txt").read_bytes() == raw
+        if fail:
+            raise subprocess.CalledProcessError(2, args)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    if fail:
+        with pytest.raises(subprocess.CalledProcessError):
+            execute_registered(entry, None, tmp_path, env)
+    else:
+        execute_registered(entry, None, tmp_path, env)
+    assert len(calls) == 1
+    assert not (tmp_path / "protected-prompt.txt").exists()
+
+
+def test_maintenance_rejects_bad_input_before_provider(tmp_path, monkeypatch):
+    entry, env, _ = private_fixture()
+    env[PROTECTED_PROMPT_ENV] = "invalid"
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("provider process attempted before prompt verification")
+
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    with pytest.raises(ValueError):
+        execute_registered(entry, None, tmp_path, env)
+    assert not list(tmp_path.iterdir())

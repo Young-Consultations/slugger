@@ -79,6 +79,7 @@ jobs:
       - name: One reviewed provider call
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          SLUGGER_EXPERIMENT_PROMPT_B64: ${{ secrets.SLUGGER_EXPERIMENT_PROMPT_B64 }}
         run: |
           set -euo pipefail
           umask 077

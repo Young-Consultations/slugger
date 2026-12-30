@@ -22,6 +22,7 @@ from web_generation import PASS_CLASSIFICATION, _validate
 MODEL = "gpt-6-luna"
 MAX_COMPLETION_TOKENS = 16000
 MAX_PROMPT_BYTES = 8192
+MAX_MAINTENANCE_PROMPT_BYTES = 32768
 MAX_RESPONSE_BYTES = 512 * 1024
 OUTPUT_NAMES = frozenset(("index.html", "styles.css", "app.js", "README.md"))
 SECRET = re.compile(
@@ -59,14 +60,19 @@ def candidate_from_text(text):
     return files, [dataclasses.asdict(i) for i in checked.inventory]
 
 
+def prompt_size_ok(prompt, bound):
+    return (
+        type(prompt) is str
+        and bound in (MAX_PROMPT_BYTES, MAX_MAINTENANCE_PROMPT_BYTES)
+        and 0 < len(prompt.encode("utf-8")) <= bound
+    )
+
+
 class ExperimentalWebProvider(OpenAIProvider):
     """Single text-only request; no tools, redirects or automatic retries."""
 
-    def generate_web_once(self, prompt):
-        if (
-            not self.is_available()
-            or not 0 < len(prompt.encode("utf-8")) <= MAX_PROMPT_BYTES
-        ):
+    def generate_web_once(self, prompt, *, max_prompt_bytes=MAX_PROMPT_BYTES):
+        if not self.is_available() or not prompt_size_ok(prompt, max_prompt_bytes):
             raise Rejected("provider_or_prompt_unavailable")
         if self.config.model != MODEL or self._base_url != "https://api.openai.com/v1":
             raise Rejected("provider_identity")
@@ -144,11 +150,17 @@ def selftest():
             continue
         raise AssertionError("negative accepted")
     print("SG001_3_STRUCTURAL_SELFTEST_PASS cases=9 provider_calls=0")
+    assert prompt_size_ok("x" * 8192, MAX_PROMPT_BYTES)
+    assert not prompt_size_ok("x" * 8193, MAX_PROMPT_BYTES)
+    assert prompt_size_ok("x" * 32768, MAX_MAINTENANCE_PROMPT_BYTES)
+    assert not prompt_size_ok("x" * 32769, MAX_MAINTENANCE_PROMPT_BYTES)
+    assert not prompt_size_ok("x", MAX_MAINTENANCE_PROMPT_BYTES + 1)
+    print("SLUGGER_PROMPT_BOUND_SELFTEST_PASS cases=5 provider_calls=0")
 
 
-def execute(prompt_path, output):
-    prompt = prompt_path.read_text(encoding="utf-8")
-    if not 0 < len(prompt.encode("utf-8")) <= MAX_PROMPT_BYTES:
+def execute(prompt_path, output, *, max_prompt_bytes=MAX_PROMPT_BYTES):
+    prompt = prompt_path.read_bytes().decode("utf-8")
+    if not prompt_size_ok(prompt, max_prompt_bytes):
         raise Rejected("prompt_size")
     provider = ExperimentalWebProvider(
         ProviderConfig(
@@ -166,7 +178,9 @@ def execute(prompt_path, output):
     marker = Path.home() / ".sg001-3-real-generation-v1-spent"
     marker.mkdir(mode=0o700)  # atomic; no retry on timeout or ambiguous outcome
     output.mkdir(mode=0o700)
-    files, inventory, model, usage = provider.generate_web_once(prompt)
+    files, inventory, model, usage = provider.generate_web_once(
+        prompt, max_prompt_bytes=max_prompt_bytes
+    )
     for name in sorted(files):
         with (output / name).open("xb") as handle:
             handle.write(files[name])
@@ -196,13 +210,24 @@ def main():
     modes.add_argument("--selftest", action="store_true")
     modes.add_argument("--execute", action="store_true")
     parser.add_argument("--prompt", type=Path)
+    parser.add_argument("--protected-maintenance", action="store_true")
     args = parser.parse_args()
     if args.selftest:
+        if args.protected_maintenance:
+            raise Rejected("invalid_mode")
         selftest()
         return 0
     if args.prompt is None:
         raise Rejected("prompt_required")
-    execute(args.prompt, Path.home() / "sg001-3-desert-rover-candidate-v1")
+    execute(
+        args.prompt,
+        Path.home() / "sg001-3-desert-rover-candidate-v1",
+        max_prompt_bytes=(
+            MAX_MAINTENANCE_PROMPT_BYTES
+            if args.protected_maintenance
+            else MAX_PROMPT_BYTES
+        ),
+    )
     return 0
 
 

@@ -5,6 +5,7 @@ No arbitrary commands, dynamic imports, credential transfer, or candidate execut
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -19,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = "examples/experimental/web_generation"
 REGISTRY = "config/slugger-experiments.json"
 HANDLER = "static-web-v1"
+MAINTENANCE_HANDLER = "static-web-maintenance-v1"
+PROTECTED_PROMPT_ENV = "SLUGGER_EXPERIMENT_PROMPT_B64"
+MAINTENANCE_PROMPT_MAX = 32768
 BRIDGE = f"{WEB}/real_web_generation.py"
 WEB_FILES = ("index.html", "styles.css", "app.js", "README.md", "qualification.json")
 WEB_PINS = {
@@ -63,20 +67,27 @@ def admit(registry, env):
     numbers = set()
     for key, row in entries.items():
         need(matches(key, r"[a-z0-9][a-z0-9-]{0,63}"), "experiment_id")
-        need(
-            type(row) is dict
-            and set(row)
-            == {
-                "handler",
-                "tag",
-                "run_number",
-                "prompt_name",
-                "prompt_sha256",
-                "bridge_sha256",
-            },
-            "entry_fields",
-        )
-        need(row["handler"] == HANDLER, "unsupported_handler")
+        need(type(row) is dict, "entry_fields")
+        handler = row.get("handler")
+        need(handler in (HANDLER, MAINTENANCE_HANDLER), "unsupported_handler")
+        fields = {
+            "handler",
+            "tag",
+            "run_number",
+            "prompt_name",
+            "prompt_sha256",
+            "bridge_sha256",
+        }
+        if handler == MAINTENANCE_HANDLER:
+            fields.update({"prompt_bytes", "baseline_sha"})
+        need(set(row) == fields, "entry_fields")
+        if handler == MAINTENANCE_HANDLER:
+            need(
+                type(row["prompt_bytes"]) is int
+                and 0 < row["prompt_bytes"] <= MAINTENANCE_PROMPT_MAX,
+                "prompt_size",
+            )
+            need(matches(row["baseline_sha"], r"[0-9a-f]{40}"), "baseline_sha")
         need(
             matches(
                 row["tag"],
@@ -135,9 +146,6 @@ def git_blob(data):
 
 
 def verify_source(root, entry):
-    prompt_path = f"{WEB}/{entry['prompt_name']}"
-    prompt = read_exact(root, prompt_path, 8192)
-    need(0 < len(prompt) and digest(prompt) == entry["prompt_sha256"], "prompt_pin")
     need(
         digest(read_exact(root, BRIDGE, 65536)) == entry["bridge_sha256"], "bridge_pin"
     )
@@ -146,7 +154,65 @@ def verify_source(root, entry):
             git_blob(read_exact(root, name, 65536)) == expected,
             "handler_dependency_pin",
         )
+    if entry["handler"] == MAINTENANCE_HANDLER:
+        return None
+    prompt_path = f"{WEB}/{entry['prompt_name']}"
+    prompt = read_exact(root, prompt_path, 8192)
+    need(0 < len(prompt) and digest(prompt) == entry["prompt_sha256"], "prompt_pin")
     return root / prompt_path
+
+
+def protected_prompt(entry, env):
+    need(entry["handler"] == MAINTENANCE_HANDLER, "private_handler")
+    encoded = env.get(PROTECTED_PROMPT_ENV)
+    need(
+        type(encoded) is str
+        and 0 < len(encoded) <= 4 * ((MAINTENANCE_PROMPT_MAX + 2) // 3)
+        and matches(encoded, r"[A-Za-z0-9+/]+={0,2}"),
+        "private_prompt_encoding",
+    )
+    raw = base64.b64decode(encoded, validate=True)
+    need(
+        base64.b64encode(raw).decode("ascii") == encoded,
+        "private_prompt_canonical",
+    )
+    need(
+        0 < len(raw) <= MAINTENANCE_PROMPT_MAX
+        and len(raw) == entry["prompt_bytes"]
+        and digest(raw) == entry["prompt_sha256"],
+        "private_prompt_pin",
+    )
+    raw.decode("utf-8")
+    return raw
+
+
+def execute_registered(entry, prompt, work, env):
+    need(bool(env.get("OPENAI_API_KEY")), "key_missing")
+    need(not env.get("CODEX_API_KEY"), "unexpected_secret")
+    child_env = dict(env)
+    child_env.pop(PROTECTED_PROMPT_ENV, None)
+    args = [sys.executable, "-B", str(ROOT / BRIDGE), "--execute", "--prompt"]
+    if entry["handler"] == HANDLER:
+        need(not env.get(PROTECTED_PROMPT_ENV), "unexpected_private_prompt")
+        subprocess.run([*args, str(prompt)], check=True, timeout=120, env=child_env)
+        return
+    # No prompt source in public checkout, dispatch input, command line or logs.
+    raw = protected_prompt(entry, env)
+    private_path = work / "protected-prompt.txt"
+    created = False
+    try:
+        with private_path.open("xb") as handle:
+            created = True
+            handle.write(raw)
+        subprocess.run(
+            [*args, str(private_path), "--protected-maintenance"],
+            check=True,
+            timeout=120,
+            env=child_env,
+        )
+    finally:
+        if created:
+            private_path.unlink()
 
 
 def package_candidate(work, home):
@@ -202,7 +268,9 @@ def main():
     mode = sys.argv[1]
     if mode == "preflight":
         need(
-            not env.get("OPENAI_API_KEY") and not env.get("CODEX_API_KEY"),
+            not env.get("OPENAI_API_KEY")
+            and not env.get("CODEX_API_KEY")
+            and not env.get(PROTECTED_PROMPT_ENV),
             "unexpected_secret",
         )
         subprocess.run(
@@ -212,22 +280,12 @@ def main():
         )
         print("SLUGGER_EXPERIMENT_PREFLIGHT_PASS provider_calls=0")
     elif mode == "execute":
-        need(bool(env.get("OPENAI_API_KEY")), "key_missing")
-        subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                str(ROOT / BRIDGE),
-                "--execute",
-                "--prompt",
-                str(prompt),
-            ],
-            check=True,
-            timeout=120,
-        )
+        execute_registered(entry, prompt, work, env)
     else:
         need(
-            not env.get("OPENAI_API_KEY") and not env.get("CODEX_API_KEY"),
+            not env.get("OPENAI_API_KEY")
+            and not env.get("CODEX_API_KEY")
+            and not env.get(PROTECTED_PROMPT_ENV),
             "unexpected_secret",
         )
         package_candidate(work, home)
