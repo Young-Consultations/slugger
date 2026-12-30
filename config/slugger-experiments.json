@@ -18,6 +18,14 @@
       "bridge_sha256": "c9a3c90fdf2685f4b7d52e5388bbdd24ca8d09144c8f135c7c1727fc40e67d62",
       "prompt_bytes": 21892,
       "baseline_sha": "9f8b51aded3a88a2504a2b9abd8e44771fb8a16d"
+    },
+    "sg002-orbital-defender-v01": {
+      "handler": "static-web-v1",
+      "tag": "sg002-experiment-v0.1",
+      "run_number": 3,
+      "prompt_name": "orbital_defender_prompt.txt",
+      "prompt_sha256": "c7706d933bce945ca7bc030afb921174737ce5ce332310c5c03dbdb4d9e4988c",
+      "bridge_sha256": "c9a3c90fdf2685f4b7d52e5388bbdd24ca8d09144c8f135c7c1727fc40e67d62"
     }
   }
 }
