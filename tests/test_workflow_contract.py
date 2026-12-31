@@ -24,6 +24,9 @@ from scripts.slugger_experiment import (
 WORKFLOWS = Path(".github/workflows")
 TARGET = WORKFLOWS / "codex-execute.yml"
 EXPERIMENT = WORKFLOWS / "slugger-experiment.yml"
+HISTORICAL_BRIDGE = "c9a3c90fdf2685f4b7d52e5388bbdd24ca8d09144c8f135c7c1727fc40e67d62"
+DIAGNOSTIC_BRIDGE = "40ff92fc6c37d1831b43cc9faaee41c54cb7b3cc4c824f0cd0116ce6f83800f4"
+DIAGNOSTIC_EXPERIMENT = "sg002-orbital-defender-v02"
 
 
 def test_exactly_one_executor_and_expected_workflows() -> None:
@@ -158,7 +161,100 @@ def test_registered_experiment_admission_and_exact_source():
     registry, env = experiment_fixture()
     entry = admit(registry, env)
     assert entry["handler"] == "static-web-v1"
-    assert verify_source(Path.cwd().resolve(), entry).name == "desert_rover_prompt.txt"
+    assert entry["bridge_sha256"] == HISTORICAL_BRIDGE
+    with pytest.raises(Rejected, match="^bridge_pin$"):
+        verify_source(Path.cwd().resolve(), entry)
+    # Current-source coverage with a synthetic entry, never a registry edit.
+    current = dict(entry, bridge_sha256=DIAGNOSTIC_BRIDGE)
+    prompt = verify_source(Path.cwd().resolve(), current)
+    assert prompt.name == "desert_rover_prompt.txt"
+
+
+def diagnostic_fixture():
+    registry, env = experiment_fixture()
+    env.update(
+        EXPERIMENT_ID=DIAGNOSTIC_EXPERIMENT,
+        GITHUB_REF="refs/tags/sg002-experiment-v0.2",
+        GITHUB_RUN_NUMBER="4",
+    )
+    return registry, env
+
+
+def test_diagnostic_registration_and_exact_source():
+    registry, env = diagnostic_fixture()
+    entry = admit(registry, env)
+    assert entry == {
+        **registry["experiments"]["sg002-orbital-defender-v01"],
+        "tag": "sg002-experiment-v0.2",
+        "run_number": 4,
+        "bridge_sha256": DIAGNOSTIC_BRIDGE,
+    }
+    assert entry["handler"] == "static-web-v1"
+    prompt = verify_source(Path.cwd().resolve(), entry)
+    assert prompt.name == "orbital_defender_prompt.txt"
+
+
+@pytest.mark.parametrize(
+    ("key", "bad", "reason"),
+    [
+        ("GITHUB_REF", "refs/tags/sg002-experiment-v0.1", "ref"),
+        ("GITHUB_RUN_NUMBER", "3", "run_binding"),
+        ("GITHUB_RUN_ATTEMPT", "2", "attempt"),
+        ("GITHUB_SHA", "b" * 40, "sha_binding"),
+    ],
+)
+def test_diagnostic_registration_rejects_unbound_execution(key, bad, reason):
+    registry, env = diagnostic_fixture()
+    env[key] = bad
+    with pytest.raises(Rejected, match=f"^{reason}$"):
+        admit(registry, env)
+
+
+def test_diagnostic_registration_rejects_bridge_digest_mismatch():
+    registry, env = diagnostic_fixture()
+    registry["experiments"][DIAGNOSTIC_EXPERIMENT]["bridge_sha256"] = HISTORICAL_BRIDGE
+    with pytest.raises(Rejected, match="^bridge_pin$"):
+        verify_source(Path.cwd().resolve(), admit(registry, env))
+
+
+def test_original_orbital_registration_rejects_current_bridge():
+    registry, env = diagnostic_fixture()
+    env.update(
+        EXPERIMENT_ID="sg002-orbital-defender-v01",
+        GITHUB_REF="refs/tags/sg002-experiment-v0.1",
+        GITHUB_RUN_NUMBER="3",
+    )
+    entry = admit(registry, env)
+    assert entry["bridge_sha256"] == HISTORICAL_BRIDGE
+    with pytest.raises(Rejected, match="^bridge_pin$"):
+        verify_source(Path.cwd().resolve(), entry)
+
+
+@pytest.mark.parametrize(
+    "status,reason", [(429, "http_rate_limit"), (503, "http_server")]
+)
+def test_diagnostic_cli_http_failure_categories(status, reason, monkeypatch, capsys):
+    import importlib.util
+
+    web = Path("examples/experimental/web_generation").resolve()
+    monkeypatch.syspath_prepend(str(web))
+    spec = importlib.util.spec_from_file_location(
+        "diagnostic_bridge_fixture", web / "real_web_generation.py"
+    )
+    assert spec and spec.loader
+    bridge = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bridge)
+
+    def fixture_failure():
+        raise bridge.Rejected(bridge.http_rejection(status))
+
+    monkeypatch.setattr(bridge, "main", fixture_failure)
+    assert bridge.cli() == 2
+    captured = capsys.readouterr()
+    assert captured.out == (
+        f"SG001_3_HOLD no_retry no_publication stage=transport reason={reason}\n"
+    )
+    assert captured.err == ""
 
 
 def test_second_registration_reuses_same_gateway():
@@ -225,9 +321,9 @@ def test_experiment_rejects_duplicate_binding():
 
 
 def test_experiment_rejects_prompt_digest_mismatch():
-    registry, env = experiment_fixture()
+    registry, env = diagnostic_fixture()
     registry["experiments"][env["EXPERIMENT_ID"]]["prompt_sha256"] = "b" * 64
-    with pytest.raises(Rejected):
+    with pytest.raises(Rejected, match="^prompt_pin$"):
         verify_source(Path.cwd().resolve(), admit(registry, env))
 
 
@@ -269,7 +365,13 @@ def test_maintenance_registration_and_exact_source():
         entry["prompt_sha256"]
         == "2d16927c632a4c56ce5811a86c2ac75261f3c1858454211ae7a4c927f06e6a49"
     )
-    assert verify_source(Path.cwd().resolve(), entry) is None
+    assert entry["bridge_sha256"] == HISTORICAL_BRIDGE
+    with pytest.raises(Rejected, match="^bridge_pin$"):
+        verify_source(Path.cwd().resolve(), entry)
+    # Exercise the maintenance branch with the current bridge without
+    # changing the consumed maintenance registration or protected prompt.
+    current = dict(entry, bridge_sha256=DIAGNOSTIC_BRIDGE)
+    assert verify_source(Path.cwd().resolve(), current) is None
 
 
 def private_fixture(raw=b"private deterministic fixture"):

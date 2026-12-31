@@ -34,6 +34,81 @@ class Rejected(ValueError):
     pass
 
 
+# Only constant, reviewed labels may appear in a failure receipt. Never
+# interpolate exception text, HTTP bodies, headers, URLs, prompts or model data.
+REJECTION_LABELS = {
+    "duplicate_json_key": ("validation", "duplicate_json_key"),
+    "invalid_response_text": ("candidate", "invalid_response_text"),
+    "candidate_json_malformed": ("candidate", "json_malformed"),
+    "exact_output_paths": ("candidate", "exact_output_paths"),
+    "invalid_text_or_secret": ("candidate", "invalid_text_or_secret"),
+    "candidate_structure": ("candidate", "candidate_structure"),
+    "provider_or_prompt_unavailable": ("admission", "provider_or_prompt_unavailable"),
+    "provider_identity": ("admission", "provider_identity"),
+    "provider_http_auth": ("transport", "http_auth"),
+    "provider_http_rate_limit": ("transport", "http_rate_limit"),
+    "provider_http_client": ("transport", "http_client"),
+    "provider_http_server": ("transport", "http_server"),
+    "provider_http_redirect": ("transport", "http_redirect"),
+    "provider_http_other": ("transport", "http_other"),
+    "response_size": ("transport", "response_size"),
+    "provider_json_malformed": ("envelope", "json_malformed"),
+    "provider_model_mismatch": ("envelope", "model_mismatch"),
+    "provider_choice_shape": ("envelope", "choice_shape"),
+    "provider_finish_length": ("envelope", "finish_length"),
+    "provider_finish_content_filter": ("envelope", "finish_content_filter"),
+    "provider_finish_other": ("envelope", "finish_other"),
+    "usage_unverified_or_out_of_bound": (
+        "envelope",
+        "usage_unverified_or_out_of_bound",
+    ),
+    "provider_refusal_or_tool_call": ("envelope", "refusal_or_tool_call"),
+    "prompt_size": ("admission", "prompt_size"),
+    "existing_provider_credential_missing": ("admission", "credential_missing"),
+    "output_exists": ("local", "output_exists"),
+    "invalid_mode": ("admission", "invalid_mode"),
+    "prompt_required": ("admission", "prompt_required"),
+}
+
+
+def http_rejection(status):
+    if type(status) is int:
+        if status in (401, 403):
+            return "provider_http_auth"
+        if status == 429:
+            return "provider_http_rate_limit"
+        if 400 <= status < 500:
+            return "provider_http_client"
+        if 500 <= status < 600:
+            return "provider_http_server"
+        if 300 <= status < 400:
+            return "provider_http_redirect"
+    return "provider_http_other"
+
+
+def safe_failure_label(exc):
+    if type(exc) is Rejected:
+        if len(exc.args) == 1 and type(exc.args[0]) is str:
+            return REJECTION_LABELS.get(exc.args[0], ("unknown", "rejection"))
+        return "unknown", "rejection"
+    # RequestException subclasses OSError; keep the transport cases first.
+    if isinstance(exc, requests.Timeout):
+        return "transport", "timeout"
+    if isinstance(exc, requests.ConnectionError):
+        return "transport", "connection"
+    if isinstance(exc, requests.RequestException):
+        return "transport", "request_error"
+    if isinstance(exc, UnicodeError):
+        return "validation", "encoding"
+    if isinstance(exc, json.JSONDecodeError):
+        return "validation", "json_malformed"
+    if isinstance(exc, OSError):
+        return "local", "io_error"
+    if isinstance(exc, (TypeError, AttributeError, KeyError, ValueError)):
+        return "validation", "shape_or_value"
+    return "unknown", "failure"
+
+
 def unique_object(pairs):
     out = {}
     for key, value in pairs:
@@ -46,7 +121,10 @@ def unique_object(pairs):
 def candidate_from_text(text):
     if type(text) is not str or len(text.encode("utf-8")) > MAX_RESPONSE_BYTES:
         raise Rejected("invalid_response_text")
-    data = json.loads(text, object_pairs_hook=unique_object)
+    try:
+        data = json.loads(text, object_pairs_hook=unique_object)
+    except json.JSONDecodeError:
+        raise Rejected("candidate_json_malformed") from None
     if type(data) is not dict or set(data) != OUTPUT_NAMES:
         raise Rejected("exact_output_paths")
     if any(type(x) is not str or SECRET.search(x) for x in data.values()):
@@ -98,22 +176,30 @@ class ExperimentalWebProvider(OpenAIProvider):
                 allow_redirects=False,
             ) as response:
                 if response.status_code != 200:
-                    raise Rejected("provider_http_status")
+                    raise Rejected(http_rejection(response.status_code))
                 for chunk in response.iter_content(8192):
                     chunks.extend(chunk)
                     if len(chunks) > MAX_RESPONSE_BYTES:
                         raise Rejected("response_size")
-        data = json.loads(chunks.decode("utf-8"), object_pairs_hook=unique_object)
+        try:
+            data = json.loads(chunks.decode("utf-8"), object_pairs_hook=unique_object)
+        except json.JSONDecodeError:
+            raise Rejected("provider_json_malformed") from None
         choices = data.get("choices")
         model = data.get("model", "")
-        if (
-            type(model) is not str
-            or not (model == MODEL or model.startswith(MODEL + "-"))
-            or type(choices) is not list
-            or len(choices) != 1
-            or choices[0].get("finish_reason") != "stop"
+        if type(model) is not str or not (
+            model == MODEL or model.startswith(MODEL + "-")
         ):
-            raise Rejected("incomplete_or_unidentified_completion")
+            raise Rejected("provider_model_mismatch")
+        if type(choices) is not list or len(choices) != 1:
+            raise Rejected("provider_choice_shape")
+        finish_reason = choices[0].get("finish_reason")
+        if finish_reason != "stop":
+            if finish_reason == "length":
+                raise Rejected("provider_finish_length")
+            if finish_reason == "content_filter":
+                raise Rejected("provider_finish_content_filter")
+            raise Rejected("provider_finish_other")
         usage = data.get("usage", {})
         counts = {k: usage.get(k) for k in ("prompt_tokens", "completion_tokens")}
         if (
@@ -231,10 +317,9 @@ def main():
     return 0
 
 
-if __name__ == "__main__":
-    os.umask(0o077)
+def cli():
     try:
-        sys.exit(main())
+        return main()
     except (
         Rejected,
         OSError,
@@ -244,7 +329,14 @@ if __name__ == "__main__":
         TypeError,
         AttributeError,
         KeyError,
-    ):
-        # Never display provider text, secrets, response payloads or exception internals.
-        print("SG001_3_HOLD no_retry no_publication")
-        sys.exit(2)
+    ) as exc:
+        stage, category = safe_failure_label(exc)
+        # Preserve the historical HOLD marker, exit status and fail-closed
+        # behavior. Only constant allowlisted labels leave the runner.
+        print(f"SG001_3_HOLD no_retry no_publication stage={stage} reason={category}")
+        return 2
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    sys.exit(cli())

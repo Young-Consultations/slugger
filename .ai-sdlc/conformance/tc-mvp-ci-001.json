@@ -1,7 +1,7 @@
 {
   "report_version": "1.0",
   "repository": "Young-Consultations/slugger",
-  "adapter_revision": "sha256:06ecb40fcd78f4f2294dc15dc9ea9bfd44969a1a46e30355b4266e40f64531de",
+  "adapter_revision": "sha256:68977dbd4f82cdb8842994306b1e4907384cd4979a54ce3e95bd817d443d943d",
   "compatibility_sha": "e27b8a541afbd27b4be5606a19ffa43637ad312a",
   "fixture_set": "TC-MVP-CI-001",
   "fixture_version": "2.3.0",
