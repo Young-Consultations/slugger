@@ -26,6 +26,14 @@
       "prompt_name": "orbital_defender_prompt.txt",
       "prompt_sha256": "c7706d933bce945ca7bc030afb921174737ce5ce332310c5c03dbdb4d9e4988c",
       "bridge_sha256": "c9a3c90fdf2685f4b7d52e5388bbdd24ca8d09144c8f135c7c1727fc40e67d62"
+    },
+    "sg002-orbital-defender-v02": {
+      "handler": "static-web-v1",
+      "tag": "sg002-experiment-v0.2",
+      "run_number": 4,
+      "prompt_name": "orbital_defender_prompt.txt",
+      "prompt_sha256": "c7706d933bce945ca7bc030afb921174737ce5ce332310c5c03dbdb4d9e4988c",
+      "bridge_sha256": "40ff92fc6c37d1831b43cc9faaee41c54cb7b3cc4c824f0cd0116ce6f83800f4"
     }
   }
 }
