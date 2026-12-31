@@ -164,12 +164,15 @@ def test_registered_experiment_admission_and_exact_source():
 def test_second_registration_reuses_same_gateway():
     registry, env = experiment_fixture()
     next_entry = copy.deepcopy(registry["experiments"][env["EXPERIMENT_ID"]])
-    next_entry.update(tag="slugger-experiment-example", run_number=3)
-    registry["experiments"]["example-v01"] = next_entry
+    run_number = max(row["run_number"] for row in registry["experiments"].values()) + 1
+    tag = f"slugger-experiment-fixture-{run_number}"
+    experiment_id = f"fixture-v{run_number}"
+    next_entry.update(tag=tag, run_number=run_number)
+    registry["experiments"][experiment_id] = next_entry
     env.update(
-        EXPERIMENT_ID="example-v01",
-        GITHUB_REF="refs/tags/slugger-experiment-example",
-        GITHUB_RUN_NUMBER="3",
+        EXPERIMENT_ID=experiment_id,
+        GITHUB_REF=f"refs/tags/{tag}",
+        GITHUB_RUN_NUMBER=str(run_number),
     )
     assert admit(registry, env) == next_entry
 
